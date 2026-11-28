@@ -29,15 +29,9 @@ export function renderSearch() {
     clear.classList.toggle('hidden', !q);
     if (!q) return showHome(results);
     try {
-      const books = await api(`/api/search?q=${encodeURIComponent(q)}`);
+      const res = await api(`/api/search?q=${encodeURIComponent(q)}`);
       if (input.value.trim() !== q) return; // a newer search is in flight
-      results.innerHTML = books.length
-        ? `<div class="verdict own"><span class="mark">✓</span><div>You own ${books.length === 1 ? 'this' : `${books.length} matches`}
-             <div class="sub">${books.length === 1 ? esc(books[0].owner ? `${books[0].owner}'s copy` : 'In your library') : 'Tap one for details'}</div></div></div>
-           <div class="list">${books.map(bookItem).join('')}</div>`
-        : `<div class="verdict none"><span class="mark">✗</span><div>Not in your library
-             <div class="sub">No title, author or ISBN matches “${esc(q)}”</div></div></div>
-           <a class="btn block" href="#/add?q=${encodeURIComponent(q)}">Look it up &amp; add it</a>`;
+      results.innerHTML = searchResultsHTML(q, res);
     } catch (e) {
       results.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     }
@@ -47,6 +41,30 @@ export function renderSearch() {
   clear.onclick = () => { input.value = ''; run(); input.focus(); };
   run();
   if (!state.q && matchMedia('(pointer: fine)').matches) input.focus();
+}
+
+/** Green only for an ISBN or main-title match; everything else is a suggestion. */
+function searchResultsHTML(q, res) {
+  const { owned, similar, mentioned, total } = res;
+  const list = (books) => `<div class="list">${books.map(bookItem).join('')}</div>`;
+  const shown = owned.length + similar.length + mentioned.length;
+  const capped = total > shown ? `<p class="small muted">Showing ${shown} of ${total} matches</p>` : '';
+  const addBtn = `<a class="btn block" href="#/add?q=${encodeURIComponent(q)}">Look it up &amp; add it</a>`;
+  let html = '';
+  if (owned.length) {
+    const who = owned.map((b) => (b.owner ? `${b.owner}'s copy` : 'In your library'));
+    html += `<div class="verdict own"><span class="mark">✓</span><div>You own ${owned.length === 1 ? 'this' : `${owned.length} matching books`}
+        <div class="sub">${esc(who.join(', '))}</div></div></div>${list(owned)}`;
+    if (similar.length) html += `<h2>Related books</h2>${list(similar)}`;
+  } else if (similar.length) {
+    html += `<div class="verdict maybe"><span class="mark">?</span><div>Did you mean…?
+        <div class="sub">Nothing in your library has exactly this title</div></div></div>${list(similar)}${addBtn}`;
+  } else {
+    html += `<div class="verdict none"><span class="mark">✗</span><div>Not in your library
+        <div class="sub">No title, author or ISBN matches “${esc(q)}”</div></div></div>${addBtn}`;
+  }
+  if (mentioned.length) html += `<h2>Also mentioned in</h2><p class="small muted">Notes, publisher or edition text</p>${list(mentioned)}`;
+  return html + capped;
 }
 
 async function showHome(results) {

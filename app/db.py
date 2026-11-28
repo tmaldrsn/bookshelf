@@ -6,6 +6,7 @@ import difflib
 import os
 import re
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -269,39 +270,131 @@ def count_missing_isbn() -> int:
         return conn.execute("SELECT COUNT(*) FROM books WHERE isbn13 = '' AND isbn10 = ''").fetchone()[0]
 
 
-def search(q: str, limit: int = 25) -> list[dict]:
-    """Prefix full-text search, ISBN lookup, then a fuzzy fallback for typos."""
+ARTICLES = {"the", "a", "an"}
+# FTS columns that describe the book itself; notes, publisher and edition text are "also mentioned".
+CORE_COLUMNS = "title subtitle authors series isbn tags"
+FUZZY_CUTOFF = 0.72   # only used to suggest "Did you mean…?", never to say "You own this"
+
+
+def _fold(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c))
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"\w+", _fold(text).lower())
+
+
+def _drop_article(tokens: list[str]) -> list[str]:
+    return tokens[1:] if len(tokens) > 1 and tokens[0] in ARTICLES else tokens
+
+
+def _within_one(a: str, b: str) -> bool:
+    """True when a and b differ by one typo: a substitution, insertion, deletion or swapped pair."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1
+                                  and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    short, long_ = sorted((a, b), key=len)
+    i = 0
+    while i < len(short) and short[i] == long_[i]:
+        i += 1
+    return short[i:] == long_[i + 1:]
+
+
+def _same_title(wanted: list[str], have: list[str]) -> bool:
+    """Same title word for word, allowing at most one typo, and only inside longer words."""
+    if not wanted or len(wanted) != len(have):
+        return False
+    typos = 0
+    for w, h in zip(wanted, have, strict=True):
+        if w == h:
+            continue
+        if len(w) >= 5 and len(h) >= 5 and _within_one(w, h):
+            typos += 1
+            continue
+        return False
+    return typos <= 1
+
+
+def _owns_title(query: str, row: sqlite3.Row) -> bool:
+    """Is this row the book the query names? Compares main titles (subtitle and edition suffix removed)."""
+    author_words = set(_tokens(row["authors"]))
+    q_tokens = _tokens(query)
+    variants = [_drop_article(_tokens(_main_title(query))), _drop_article(_tokens(query))]
+    if author_words:
+        rest = [t for t in q_tokens if t not in author_words]
+        if rest and len(rest) < len(q_tokens):
+            variants.append(_drop_article(rest))
+    haves = [
+        _drop_article(_tokens(_main_title(row["title"]))),
+        _drop_article(_tokens(row["title"])),
+        _drop_article(_tokens(f"{row['title']} {row['subtitle']}")),
+    ]
+    return any(_same_title(v, h) for v in variants for h in haves)
+
+
+def _by_ids(conn: sqlite3.Connection, ids: list[int]) -> list[dict]:
+    if not ids:
+        return []
+    marks = ",".join("?" for _ in ids)
+    found = {r["id"]: r for r in conn.execute(f"SELECT * FROM books WHERE id IN ({marks})", ids)}
+    return [row_to_dict(found[i]) for i in ids if i in found]
+
+
+def search(q: str, limit: int = 25) -> dict:
+    """Answer "do we own this?". Verdict order: ISBN match, then main-title match (strict), else suggestions.
+
+    Returns {"verdict": "owned" | "similar" | "mentioned" | "none", "owned", "similar", "mentioned", "total"}.
+    "similar" is the amber "Did you mean…?" list (partial titles, authors, typos); "mentioned" holds hits that
+    only appear in notes, publisher or edition text. Each list is capped at `limit`; `total` is the real count.
+    """
+    out: dict = {"verdict": "none", "owned": [], "similar": [], "mentioned": [], "total": 0}
     q = (q or "").strip()
     if not q:
-        return []
+        return out
     with connect() as conn:
-        # Exact ISBN (with or without hyphens, 10 or 13 digits).
-        digits = clean_isbn(q)
-        if len(digits) in (10, 13) and re.fullmatch(r"[0-9Xx\-\s]+", q):
-            i13, i10 = normalize_isbns(digits, None)
-            rows = conn.execute(
-                "SELECT * FROM books WHERE (isbn13 != '' AND isbn13 = ?) OR (isbn10 != '' AND isbn10 = ?)",
-                (i13, i10),
-            ).fetchall()
-            if rows:
-                return [row_to_dict(r) for r in rows]
+        owned_ids: list[int] = []
+        isbn_query = len(clean_isbn(q)) in (10, 13) and re.fullmatch(r"[0-9Xx\-\s]+", q) is not None
+        if isbn_query:
+            i13, i10 = normalize_isbns(clean_isbn(q), None)
+            owned_ids = [r["id"] for r in conn.execute(
+                "SELECT id FROM books WHERE (isbn13 != '' AND isbn13 = ?) OR (isbn10 != '' AND isbn10 = ?)"
+                " ORDER BY id", (i13, i10))]
+        if not owned_ids:
+            owned_ids = [r["id"] for r in conn.execute(
+                "SELECT id, title, subtitle, authors FROM books ORDER BY id") if _owns_title(q, r)]
+        owned_set = set(owned_ids)
 
-        tokens = re.findall(r"\w+", q.lower())
+        similar_ids: list[int] = []
+        mentioned_ids: list[int] = []
+        tokens = _tokens(q)
         if tokens:
             match = " ".join(f'"{t}"*' for t in tokens)
-            rows = conn.execute(
-                f"SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
-                f" WHERE books_fts MATCH ? ORDER BY bm25(books_fts, {FTS_WEIGHTS}) LIMIT ?",
-                (match, limit),
-            ).fetchall()
-            if rows:
-                return [row_to_dict(r) for r in rows]
+            order = f" ORDER BY bm25(books_fts, {FTS_WEIGHTS})"
+            base = "SELECT f.rowid FROM books_fts f WHERE books_fts MATCH ?"
+            core = [r[0] for r in conn.execute(base + order, (f"{{{CORE_COLUMNS}}} : ({match})",))]
+            everywhere = [r[0] for r in conn.execute(base + order, (match,))]
+            similar_ids = [i for i in core if i not in owned_set]
+            core_set = set(core)
+            mentioned_ids = [i for i in everywhere if i not in core_set and i not in owned_set]
+        if not similar_ids and not mentioned_ids and not isbn_query:
+            similar_ids = [r["id"] for r in _fuzzy(conn, q, 1000) if r["id"] not in owned_set]
 
-        # Fuzzy fallback: handles misspellings like "harry poter".
-        return [row_to_dict(r) for r in _fuzzy(conn, q, limit)]
+        out["owned"] = _by_ids(conn, owned_ids[:limit])
+        out["similar"] = _by_ids(conn, similar_ids[:limit])
+        out["mentioned"] = _by_ids(conn, mentioned_ids[:limit])
+        out["total"] = len(owned_ids) + len(similar_ids) + len(mentioned_ids)
+    out["verdict"] = ("owned" if out["owned"] else "similar" if out["similar"]
+                      else "mentioned" if out["mentioned"] else "none")
+    return out
 
 
 def _fuzzy(conn: sqlite3.Connection, q: str, limit: int) -> list[sqlite3.Row]:
+    """Typo-tolerant suggestions ("harry poter"). Suggestions only; see FUZZY_CUTOFF."""
     q = q.lower()
     scored = []
     for row in conn.execute("SELECT * FROM books"):
@@ -317,7 +410,7 @@ def _fuzzy(conn: sqlite3.Connection, q: str, limit: int) -> list[sqlite3.Row]:
             for i in range(max(1, len(words) - n + 1)):
                 chunk = " ".join(words[i:i + n])
                 best = max(best, difflib.SequenceMatcher(None, q, chunk).ratio())
-        if best >= 0.72:
+        if best >= FUZZY_CUTOFF:
             scored.append((best, row))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [r for _, r in scored[:limit]]

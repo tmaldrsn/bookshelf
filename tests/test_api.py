@@ -70,3 +70,12 @@ def test_list_books_filters(add):
     assert [b["title"] for b in db.list_books(owner="Sam")] == ["A"]
     assert [b["title"] for b in db.list_books(read="read")] == ["B"]
     assert [b["title"] for b in db.list_books(read="unread")] == ["A"]
+
+
+def test_search_endpoint_returns_verdict_shape(client, add):
+    add("Harry Potter and the Chamber of Secrets", owner="Sam")
+    add("Dune", owner="Alex")
+    res = client.get("/api/search", params={"q": "Harry Potter and the Goblet of Fire"}).json()
+    assert res["verdict"] == "similar" and res["owned"] == []
+    res = client.get("/api/search", params={"q": "dune"}).json()
+    assert res["verdict"] == "owned" and res["owned"][0]["owner"] == "Alex"

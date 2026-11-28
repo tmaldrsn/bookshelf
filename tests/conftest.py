@@ -25,6 +25,19 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def free_app_port(monkeypatch: pytest.MonkeyPatch) -> int:
+    """Point the app's port at one nothing listens on, so a real running app can't affect restore checks."""
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setenv("BOOKSHELF_PORT", str(port))
+    monkeypatch.setenv("BOOKSHELF_HOST", "127.0.0.1")
+    return port
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch: pytest.MonkeyPatch):
     """Anything that tries to open a real HTTP client fails loudly."""
     def boom(*_a, **_k):

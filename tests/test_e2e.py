@@ -206,3 +206,36 @@ def test_scan_review_lets_you_untick_a_field_to_keep_it(browser, server, add):
     pg.wait_for_function("document.querySelector('#toast').textContent.includes('Updated')")
     saved = db.get_book(book["id"])
     assert saved["publisher"] == "Old Press" and saved["isbn13"] == DUNE
+
+
+def test_add_form_second_autofill_replaces_the_first_and_flags_edition_fields(browser, server, lookups):
+    first = {"title": "Dune", "authors": "Frank Herbert", "publisher": "Ace", "published_year": "2005",
+             "isbn13": DUNE, "categories": ["Fiction"], "cover_url": "", "source": "stub"}
+    second = {"title": "Dune Messiah", "authors": "Frank Herbert", "publisher": "", "published_year": "",
+              "isbn13": "", "categories": ["Classics"], "cover_url": "", "source": "stub"}
+    lookups.queries = [first, second]
+    pg = open_page(browser, f"{server}/#/add")
+    pg.fill("#lq", "dune")
+    pg.click("#lgo")
+    pg.click("[data-i='0']")
+    assert pg.input_value("#f_publisher") == "Ace"
+    sync_api.expect(pg.locator("#editionHint")).to_contain_text("may belong to another edition")
+    pg.click("#lgo")
+    pg.click("[data-i='1']")
+    assert pg.input_value("#f_title") == "Dune Messiah"
+    assert pg.input_value("#f_publisher") == "" and pg.input_value("#f_isbn13") == ""
+    assert pg.input_value("#f_tags") == "classics"
+    sync_api.expect(pg.locator("#editionHint")).to_have_text("")
+
+
+def test_add_form_warns_about_a_different_edition(browser, server, add):
+    add("Dune", authors="Frank Herbert", isbn13="9780345339683")
+    pg = open_page(browser, f"{server}/#/add")
+    messages = []
+    pg.on("dialog", lambda d: (messages.append(d.message), d.dismiss()))
+    pg.fill("#f_title", "Dune")
+    pg.fill("#f_authors", "Frank Herbert")
+    pg.fill("#f_isbn13", DUNE)
+    pg.click("text=Save book")
+    pg.wait_for_timeout(500)
+    assert messages and "different edition" in messages[0]

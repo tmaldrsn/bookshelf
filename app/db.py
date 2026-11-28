@@ -543,6 +543,20 @@ def find_existing(title: str, authors: str = "", isbn13: str = "", isbn10: str =
     return out
 
 
+def duplicates(title: str, authors: str = "", isbn13: str = "", isbn10: str = "") -> dict:
+    """Edition-aware duplicate check (owner rule 5): same ISBN is the same edition, a different ISBN is a
+    different edition the household also owns. Without an ISBN we can't tell, so every look-alike counts.
+
+    Returns {"duplicates": [...], "other_editions": [...]}.
+    """
+    found = find_existing(title, authors, isbn13, isbn10)
+    i13, i10 = normalize_isbns(isbn13, isbn10)
+    if not (i13 or i10):
+        return {"duplicates": found, "other_editions": []}
+    same = [d for d in found if (i13 and d["isbn13"] == i13) or (i10 and d["isbn10"] == i10)]
+    return {"duplicates": same, "other_editions": [d for d in found if d not in same]}
+
+
 def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str) -> dict:
     """Sort what's in the library into: same ISBN, imported copies lacking an ISBN, and other editions."""
     i13, i10 = normalize_isbns(isbn13, isbn10)

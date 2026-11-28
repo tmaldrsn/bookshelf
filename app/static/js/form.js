@@ -42,6 +42,7 @@ function bookForm(b) {
     </div>
     <div class="grid2">${f('isbn13', 'ISBN-13', 'inputmode="numeric"')}${f('isbn10', 'ISBN-10')}</div>
     <div class="hint" id="isbnHint" role="status" aria-live="polite"></div>
+    <div class="hint" id="editionHint"></div>
     <div class="grid2">${f('publisher', 'Publisher')}${f('published_year', 'Year', 'inputmode="numeric"')}</div>
     <div class="grid2">
       <div class="field"><label for="f_page_count">Pages</label>
@@ -88,22 +89,45 @@ function wireForm(onSubmit) {
   };
 }
 
-function fillForm(b) {
+const EDITION_FIELDS = ['isbn13', 'isbn10', 'publisher', 'published_year', 'page_count'];
+let lookupFilled = { values: {}, tags: [] };   // what the last autofill put in, so the next one can undo it
+
+/** Remove what the previous autofill added, unless the user has edited it since. */
+function clearLookupFill(form) {
+  for (const [k, v] of Object.entries(lookupFilled.values)) {
+    const el = form.elements[k];
+    if (el && el.value === String(v)) el.value = '';
+  }
+  if (lookupFilled.tags.length && form.tags) {
+    const drop = new Set(lookupFilled.tags);
+    form.tags.value = form.tags.value.split(',').map((t) => t.trim()).filter((t) => t && !drop.has(t)).join(', ');
+  }
+  lookupFilled = { values: {}, tags: [] };
+}
+
+function fillForm(b, { maybeOtherEdition = false } = {}) {
   const form = $('#bookForm');
+  clearLookupFill(form);
   for (const [k, v] of Object.entries(b)) {
     const el = form.elements[k];
     if (!el || v == null || v === '') continue;
     if (k === 'tags') {
-      const merged = new Set([...el.value.split(',').map((t) => t.trim()).filter(Boolean), ...v]);
-      el.value = [...merged].join(', ');
+      const have = el.value.split(',').map((t) => t.trim()).filter(Boolean);
+      lookupFilled.tags = v.filter((t) => !have.includes(t));
+      el.value = [...new Set([...have, ...v])].join(', ');
     } else if (el.tagName === 'SELECT') {
       if (![...el.options].some((o) => o.value === v)) el.add(new Option(v, v));
       el.value = v;
     } else {
       el.value = v;
+      lookupFilled.values[k] = v;
     }
   }
   $('#coverPrev').innerHTML = coverHTML({ cover: b.cover_url, title: b.title });
+  const filledEdition = maybeOtherEdition && EDITION_FIELDS.some((k) => k in lookupFilled.values);
+  $('#editionHint').textContent = filledEdition
+    ? 'ISBN, publisher, year and pages are from a title search and may belong to another edition. Scan the barcode of your copy to be sure.'
+    : '';
 }
 
 export async function renderAdd(_m, params) {
@@ -138,7 +162,8 @@ export async function renderAdd(_m, params) {
         const btn = e.target.closest('[data-i]');
         if (!btn) return;
         const c = found[+btn.dataset.i];
-        fillForm({ ...c, tags: (c.categories || []).slice(0, 2).map((t) => t.toLowerCase()) });
+        fillForm({ ...c, tags: (c.categories || []).slice(0, 2).map((t) => t.toLowerCase()) },
+          { maybeOtherEdition: !/^[\dXx\s-]{10,17}$/.test(q) });
         cands.innerHTML = '<p class="small" style="color:var(--good);font-weight:600">✓ Filled in. Check the details, then save.</p>';
       };
     } catch (err) { cands.innerHTML = `<p class="muted small">${esc(err.message)}</p>`; }
@@ -148,12 +173,13 @@ export async function renderAdd(_m, params) {
   if (params.get('q') && !draft.title) lookupRun();
 
   wireForm(async (data) => {
-    // Warn about duplicates before saving.
-    const probe = data.isbn13 || data.isbn10 || data.title;
-    const dupes = (await api(`/api/search?q=${encodeURIComponent(probe)}&limit=5`)).owned;
-    const same = dupes.filter((d) => d.title.toLowerCase() === data.title.trim().toLowerCase()
-      || (data.isbn13 && d.isbn13 === data.isbn13.replace(/[^0-9X]/gi, '')));
-    if (same.length && !confirm(`You already have “${same[0].title}”${same[0].owner ? ` (${same[0].owner})` : ''}. Add it anyway?`)) return;
+    // Warn about duplicates before saving (same ISBN = same edition; a different ISBN is another edition).
+    const qs = new URLSearchParams({ title: data.title, authors: data.authors, isbn13: data.isbn13, isbn10: data.isbn10 });
+    const dup = await api(`/api/duplicates?${qs}`);
+    const who = (d) => `“${d.title}”${d.owner ? ` (${d.owner})` : ''}`;
+    if (dup.duplicates.length && !confirm(`You already have ${who(dup.duplicates[0])}. Add it anyway?`)) return;
+    if (!dup.duplicates.length && dup.other_editions.length
+        && !confirm(`You own a different edition: ${who(dup.other_editions[0])}. Add this edition too?`)) return;
     const book = await api('/api/books', { json: data });
     toast(book.isbn_warning || 'Book added', !!book.isbn_warning);
     location.hash = `#/book/${book.id}`;

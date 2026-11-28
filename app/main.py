@@ -102,6 +102,14 @@ def search(q: str = "", limit: int = 25):
     return db.search(q, min(limit, 100))
 
 
+@app.get("/api/duplicates")
+def duplicates(title: str = "", authors: str = "", isbn13: str = "", isbn10: str = ""):
+    """Duplicate warning for the Add form: same edition vs a different edition you also own."""
+    if not title.strip() and not (isbn13 or isbn10):
+        return {"duplicates": [], "other_editions": []}
+    return db.duplicates(title, authors, isbn13, isbn10)
+
+
 @app.get("/api/books")
 def list_books(response: Response, owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
                limit: int = 500, offset: int = 0, missing_isbn: bool = False, read: str = ""):

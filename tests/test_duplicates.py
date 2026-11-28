@@ -55,3 +55,23 @@ def test_importer_skips_same_title_and_author_without_isbn(add):
 def test_importer_dry_run_changes_nothing():
     stats = asyncio.run(importer.import_rows([{"title": "New Book"}], enrich=False, dry_run=True))
     assert stats["added"] == 1 and db.count_books() == 0
+
+
+def test_duplicates_same_isbn_is_a_duplicate_different_isbn_is_another_edition(add):
+    add("Dune", authors="Frank Herbert", isbn13="9780441013593")
+    same = db.duplicates("Dune", "Frank Herbert", "9780441013593")
+    assert len(same["duplicates"]) == 1 and same["other_editions"] == []
+    other = db.duplicates("Dune", "Frank Herbert", "9780345339683")
+    assert other["duplicates"] == [] and len(other["other_editions"]) == 1
+
+
+def test_duplicates_without_an_isbn_counts_look_alikes(add):
+    add("Dune", authors="Frank Herbert")
+    assert len(db.duplicates("Dune", "Frank Herbert")["duplicates"]) == 1
+
+
+def test_duplicates_endpoint(client, add):
+    add("Dune", authors="Frank Herbert", isbn13="9780441013593")
+    r = client.get("/api/duplicates", params={"title": "Dune: Deluxe", "isbn13": "9780345339683"}).json()
+    assert r["duplicates"] == [] and [b["title"] for b in r["other_editions"]] == ["Dune"]
+    assert client.get("/api/duplicates").json() == {"duplicates": [], "other_editions": []}

@@ -322,7 +322,7 @@ except where a dependency is noted.
   Cover ISBN conversion and checksums, the search verdict (with B01's audit queries),
   `find_existing` and `match_for_scan`, the importer's duplicate rule, the `apply-isbn`
   field rules (owner rule 4), and a backup and restore round trip. Do this first.
-  STATUS: Not built.
+  STATUS: Done (HASH).
 - **B56** (P3, S) **Lint and CI.** `ruff` configured in `pyproject.toml` with a dev
   dependency group; a GitHub Actions workflow running ruff and pytest on push; a
   Playwright smoke test (search, add, edit, typed-ISBN scan) using the preinstalled

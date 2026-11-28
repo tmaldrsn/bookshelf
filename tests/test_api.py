@@ -1,0 +1,72 @@
+"""API behaviour, including the barcode overwrite rules (owner rule 4)."""
+from app import db
+
+DUNE = "9780441013593"
+
+
+def scan_meta(lookups, **kw):
+    lookups.add(DUNE, title="Dune", authors="Frank Herbert", publisher="Ace", published_year="2005",
+                page_count=612, description="Desert planet.", subtitle="Sub", **kw)
+
+
+def test_create_get_update_delete(client):
+    r = client.post("/api/books", json={"title": "Dune", "tags": ["SF", "sf", "classic"]})
+    assert r.status_code == 201
+    book = r.json()
+    assert book["tags"] == ["sf", "classic"]
+    assert client.put(f"/api/books/{book['id']}", json={"owner": "Sam"}).json()["owner"] == "Sam"
+    assert client.get(f"/api/books/{book['id']}").json()["title"] == "Dune"
+    assert client.delete(f"/api/books/{book['id']}").status_code == 200
+    assert client.get(f"/api/books/{book['id']}").status_code == 404
+
+
+def test_title_is_required(client):
+    assert client.post("/api/books", json={"authors": "x"}).status_code == 422
+
+
+def test_isbn_endpoint_rejects_bad_checksum(client):
+    assert client.get("/api/isbn/9780441013594").status_code == 422
+
+
+def test_isbn_endpoint_reports_ownership(client, lookups, add):
+    scan_meta(lookups)
+    add("Dune", isbn13=DUNE, owner="Sam")
+    data = client.get(f"/api/isbn/{DUNE}").json()
+    assert data["found"] and [b["owner"] for b in data["exact"]] == ["Sam"]
+
+
+def test_apply_isbn_overwrites_edition_fields_and_only_fills_blanks_elsewhere(client, lookups, add):
+    scan_meta(lookups)
+    book = add("Dune", authors="F. Herbert", publisher="Old Press", published_year="1990", page_count=1,
+               owner="Sam", tags="keep", notes="my notes", edition="Signed")
+    out = client.post(f"/api/books/{book['id']}/apply-isbn", json={"isbn": DUNE}).json()
+    # Edition fields: the scan wins.
+    assert (out["isbn13"], out["isbn10"]) == (DUNE, "0441013597")
+    assert (out["publisher"], out["published_year"], out["page_count"]) == ("Ace", "2005", 612)
+    # Blank fields get filled; filled ones stay.
+    assert out["description"] == "Desert planet." and out["subtitle"] == "Sub"
+    assert out["authors"] == "F. Herbert"
+    # Owner, tags, notes and edition details are never touched.
+    assert (out["owner"], out["tags"], out["notes"], out["edition"]) == ("Sam", ["keep"], "my notes", "Signed")
+
+
+def test_apply_isbn_keeps_a_cover_the_user_uploaded(client, lookups, add):
+    scan_meta(lookups, cover_url="")
+    lookups.by_isbn[DUNE]["cover_url"] = "https://example.com/c.jpg"
+    book = add("Dune", cover_file="mine.jpg", cover_url="")
+    out = client.post(f"/api/books/{book['id']}/apply-isbn", json={"isbn": DUNE}).json()
+    assert out["cover_file"] == "mine.jpg" and out["cover_url"] == ""
+
+
+def test_export_csv_has_rows(client, add):
+    add("Dune", authors="Frank Herbert")
+    text = client.get("/api/export.csv").text
+    assert "Dune" in text and text.startswith("id,title")
+
+
+def test_list_books_filters(add):
+    add("A", owner="Sam", tags="to_read")
+    add("B", owner="Alex", read_at="2026-01-01")
+    assert [b["title"] for b in db.list_books(owner="Sam")] == ["A"]
+    assert [b["title"] for b in db.list_books(read="read")] == ["B"]
+    assert [b["title"] for b in db.list_books(read="unread")] == ["A"]

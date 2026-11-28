@@ -55,8 +55,10 @@ def browser():
         found.close()
 
 
-def open_page(browser, url, **ctx_opts):
+def open_page(browser, url, init_script=None, **ctx_opts):
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, **ctx_opts)
+    if init_script:
+        ctx.add_init_script(init_script)
     pg = ctx.new_page()
     pg.js_errors = []
     pg.on("pageerror", lambda e: pg.js_errors.append(str(e)))
@@ -133,3 +135,74 @@ def test_isbn_fields_are_checked_as_you_type(page, server):
     sync_api.expect(page.locator("#isbnHint")).to_contain_text("check digit")
     page.fill("#f_isbn13", "9780441013593")
     sync_api.expect(page.locator("#isbnHint")).to_have_text("")
+
+
+# A camera that takes 600 ms to start, and counts the tracks that are still live.
+FAKE_CAMERA = """
+window.__tracks = [];
+window.__live = () => window.__tracks.filter((t) => t.readyState === 'live').length;
+navigator.mediaDevices.getUserMedia = async () => {
+  await new Promise((r) => setTimeout(r, 600));
+  const c = document.createElement('canvas'); c.width = 320; c.height = 240;
+  c.getContext('2d').fillRect(0, 0, 50, 50);
+  const s = c.captureStream(10);
+  s.getTracks().forEach((t) => window.__tracks.push(t));
+  return s;
+};
+"""
+
+
+def set_hidden(page, hidden):
+    page.evaluate(
+        "(h) => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => h});"
+        " document.dispatchEvent(new Event('visibilitychange')); }", hidden)
+
+
+def test_camera_is_released_when_you_leave_scan_while_it_is_still_starting(browser, server):
+    pg = open_page(browser, f"{server}/#/scan", init_script=FAKE_CAMERA)
+    pg.wait_for_timeout(100)                 # getUserMedia is still pending
+    pg.goto(f"{server}/#/library")
+    pg.wait_for_timeout(1500)                # long enough for the late start to finish
+    assert pg.evaluate("window.__live()") == 0
+    assert pg.js_errors == []
+
+
+def test_camera_turns_off_in_the_background_and_back_on(browser, server):
+    pg = open_page(browser, f"{server}/#/scan", init_script=FAKE_CAMERA)
+    pg.wait_for_function("window.__live() === 1")
+    set_hidden(pg, True)
+    pg.wait_for_function("window.__live() === 0")
+    set_hidden(pg, False)
+    pg.wait_for_function("window.__live() === 1")
+
+
+def test_scan_offers_to_attach_the_isbn_to_the_other_copy(browser, server, add):
+    add("Dune", authors="Frank Herbert", isbn13=DUNE, owner="Sam")
+    second = add("Dune", authors="Frank Herbert", owner="Alex")
+    # From the second copy's own page: that record is always offered, not the one that has the ISBN.
+    pg = open_page(browser, f"{server}/#/scan?book={second['id']}")
+    pg.fill("#isbnIn", DUNE)
+    pg.press("#isbnIn", "Enter")
+    sync_api.expect(pg.locator(f"[data-apply='{second['id']}']")).to_have_count(1)
+    sync_api.expect(pg.locator("[data-refresh]")).to_have_count(0)
+    # From the plain Scan tab: offered as "Also attach to Alex's copy".
+    pg = open_page(browser, f"{server}/#/scan")
+    pg.fill("#isbnIn", DUNE)
+    pg.press("#isbnIn", "Enter")
+    sync_api.expect(pg.locator(f"[data-apply='{second['id']}']")).to_contain_text("Alex")
+
+
+def test_scan_review_lets_you_untick_a_field_to_keep_it(browser, server, add):
+    from app import db
+
+    book = add("Dune", authors="Frank Herbert", publisher="Old Press")
+    pg = open_page(browser, f"{server}/#/scan")
+    pg.fill("#isbnIn", DUNE)
+    pg.press("#isbnIn", "Enter")
+    pg.click(f"[data-apply='{book['id']}']")
+    sync_api.expect(pg.locator(".chg")).to_have_count(3)   # ISBN, publisher, year
+    pg.uncheck("input[data-field=publisher]")
+    pg.click("#applyChecked")
+    pg.wait_for_function("document.querySelector('#toast').textContent.includes('Updated')")
+    saved = db.get_book(book["id"])
+    assert saved["publisher"] == "Old Press" and saved["isbn13"] == DUNE

@@ -3,9 +3,35 @@
 // ---------- Barcode scanner ----------
 
 let stopScanner = null;
-export function stopCamera() {
+let token = 0;          // bumped by every start and stop, so a start that finishes late can see it was cancelled
+let resumeFn = null;    // what to call to turn the camera back on after the app was in the background
+let paused = null;
+
+function stopNow() {
   if (stopScanner) { try { stopScanner(); } catch { /* already stopped */ } stopScanner = null; }
 }
+
+/** Stop the camera for good: leaving the page, or a code was accepted. Cancels a start still in flight. */
+export function stopCamera() {
+  token++;
+  resumeFn = null;
+  paused = null;
+  stopNow();
+}
+
+/** Register how to restart the camera when the app comes back to the foreground (cleared by stopCamera). */
+export function onCameraResume(fn) { resumeFn = fn; }
+
+// The camera light stays on while the app is in the background, so switch it off and back on.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (resumeFn) { paused = resumeFn; token++; stopNow(); }
+  } else if (paused) {
+    const restart = paused;
+    paused = null;
+    restart();
+  }
+});
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -20,6 +46,16 @@ const ISBN_BARCODE = /^97[89]\d{10}$/;
 
 /** Start the rear camera and call onCode(isbn13) once for the first book barcode seen. */
 export async function startScanner(video, onCode) {
+  const mine = ++token;
+  const alive = () => mine === token;
+  try {
+    await start(video, onCode, alive);
+  } catch (e) {
+    if (alive()) throw e;   // a start that was cancelled in the meantime fails quietly
+  }
+}
+
+async function start(video, onCode, alive) {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error(window.isSecureContext
       ? 'This browser cannot access the camera.'
@@ -38,10 +74,10 @@ export async function startScanner(video, onCode) {
     // Some devices misbehave when formats are filtered, so ask for what's supported and filter ourselves.
     let formats = ['ean_13', 'upc_a', 'ean_8'];
     try { const sup = await BarcodeDetector.getSupportedFormats(); formats = formats.filter((f) => sup.includes(f)); } catch { /* keep default */ }
+    if (!alive()) return;
     const detector = formats.length ? new BarcodeDetector({ formats }) : new BarcodeDetector();
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    video.srcObject = stream;
-    await video.play();
+    const stream = await openCamera(video, constraints, alive);
+    if (!stream) return;
     focusContinuously(stream);
     const timer = setInterval(async () => {
       if (done || video.readyState < 2) return;
@@ -53,10 +89,10 @@ export async function startScanner(video, onCode) {
 
   // Fallback (iPhone, any browser): bundled ZXing decoder, fed by our own frame loop.
   await loadScript('/static/vendor/zxing.min.js');
+  if (!alive()) return;
   const reader = zxingReader();
-  const stream = await navigator.mediaDevices.getUserMedia(constraints);
-  video.srcObject = stream;
-  await video.play();
+  const stream = await openCamera(video, constraints, alive);
+  if (!stream) return;
   focusContinuously(stream);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -75,6 +111,17 @@ export async function startScanner(video, onCode) {
     if (text) accept(text);
   }, 120);
   stopScanner = () => { clearInterval(timer); stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; };
+}
+
+/** getUserMedia + play, but release the camera at once if the scanner was stopped while it was starting. */
+async function openCamera(video, constraints, alive) {
+  const stream = await navigator.mediaDevices.getUserMedia(constraints);
+  const release = () => { stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; };
+  if (!alive()) { release(); return null; }
+  video.srcObject = stream;
+  try { await video.play(); } catch (e) { release(); throw e; }
+  if (!alive()) { release(); return null; }
+  return stream;
 }
 
 function zxingReader() {

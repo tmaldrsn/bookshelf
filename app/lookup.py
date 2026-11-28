@@ -6,6 +6,7 @@ import asyncio
 import io
 import os
 import re
+import time
 import uuid
 
 import httpx
@@ -108,13 +109,19 @@ async def openlibrary_search(client: httpx.AsyncClient, *, title: str = "", auth
 
 # ---------- combined lookups ----------
 
-def _merge(primary: dict, secondary: dict | None) -> dict:
-    """Fill blanks in primary from secondary."""
+# Fields that belong to one physical edition. A work-level search hit must never supply these.
+EDITION_KEYS = ("publisher", "published_year", "page_count")
+BLANK_BOOK = {"title": "", "subtitle": "", "authors": "", "publisher": "", "published_year": "",
+              "page_count": None, "description": "", "categories": [], "cover_url": "", "source": ""}
+
+
+def _merge(primary: dict, secondary: dict | None, skip: tuple[str, ...] = ()) -> dict:
+    """Fill blanks in primary from secondary, leaving out the keys in skip."""
     if not secondary:
         return primary
     out = dict(primary)
     for k, v in secondary.items():
-        if not out.get(k) and v:
+        if k not in skip and not out.get(k) and v:
             out[k] = v
     return out
 
@@ -148,27 +155,38 @@ async def openlibrary_edition(client: httpx.AsyncClient, isbn: str) -> dict | No
     }
 
 
+_ISBN_CACHE: dict[str, tuple[float, dict]] = {}
+_ISBN_CACHE_SECONDS = 300   # just enough that scan -> review -> apply is one lookup (B13 adds a real cache)
+
+
 async def lookup_isbn(isbn: str) -> dict | None:
     isbn = db.clean_isbn(isbn)
     if len(isbn) not in (10, 13):
         return None
+    hit = _ISBN_CACHE.get(isbn)
+    if hit and time.monotonic() - hit[0] < _ISBN_CACHE_SECONDS:
+        return dict(hit[1])
     async with _client() as client:
         g, o, ed = await asyncio.gather(
             google_search(client, f"isbn:{isbn}", 1),
             openlibrary_search(client, isbn=isbn, limit=1),
             openlibrary_edition(client, isbn),
         )
-    # Google Books is edition-accurate; else prefer the exact Open Library edition over the work-level search hit.
-    best = g[0] if g else None
-    if not best:
-        best = _merge(ed, o[0]) if ed and o else (ed or (o[0] if o else None))
-    else:
-        best = _merge(best, ed)
-        best = _merge(best, o[0] if o else None)
+    # Edition fields (publisher, year, pages) come only from Google Books or Open Library's exact-edition
+    # record. Open Library's search returns the *work*, whose publisher, first-publication year and median page
+    # count describe some other edition, so it may only fill title, authors, categories and cover.
+    best = _merge(g[0], ed) if g else ed
+    work = o[0] if o else None
+    if best:
+        best = _merge(best, work, skip=EDITION_KEYS)
+    elif work:
+        best = {k: v for k, v in work.items() if k not in EDITION_KEYS}
     if not best:
         return None
+    best = {**BLANK_BOOK, **best}
     # Make sure the scanned ISBN wins over whatever edition the API picked.
     best["isbn13"], best["isbn10"] = db.normalize_isbns(isbn, None)
+    _ISBN_CACHE[isbn] = (time.monotonic(), dict(best))
     return best
 
 

@@ -214,6 +214,9 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
   animation: spin 1s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+.chg { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid rgba(128,128,128,.25); }
+.chg:last-child { border-bottom: 0; }
+.chg input { width: 22px; height: 22px; margin-top: 2px; flex: none; }
 .warnbox { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); font-size: .82rem; font-weight: 600; }
 .candidates { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 14px; }
 .candidates button { text-align: left; cursor: pointer; width: 100%; font: inherit; }

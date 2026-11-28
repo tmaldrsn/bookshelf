@@ -192,27 +192,23 @@ async def by_isbn(isbn: str):
 
 class ApplyIsbn(BaseModel):
     isbn: str
+    # Which of the previewed changes to apply ("isbn", "publisher", ...); None means all of them.
+    fields: list[str] | None = None
 
 
 # Edition-specific fields: a barcode is authoritative for the physical copy, so these are overwritten.
-EDITION_FIELDS = ("isbn13", "isbn10", "publisher", "published_year", "page_count")
+EDITION_FIELDS = ("publisher", "published_year", "page_count")
 # Everything else is only filled in when blank, so hand-entered details are never clobbered.
 BLANK_FILL_FIELDS = ("subtitle", "authors", "description")
+SCAN_LABELS = {"isbn": "ISBN", "publisher": "Publisher", "published_year": "Year", "page_count": "Pages",
+               "subtitle": "Subtitle", "authors": "Authors", "description": "Description",
+               "cover_url": "Cover image"}
 
 
-@app.post("/api/books/{book_id}/apply-isbn")
-async def apply_isbn(book_id: int, body: ApplyIsbn):
-    """Update an existing record from a scanned barcode."""
-    existing = db.get_book(book_id)
-    if not existing:
-        raise HTTPException(404, "Book not found")
-    clean = db.clean_isbn(body.isbn)
-    if not db.valid_isbn(clean):
-        raise HTTPException(422, "That doesn't look like a valid ISBN")
-    i13, i10 = db.normalize_isbns(clean, None)
-    meta = await lookup.lookup_isbn(clean) or {}
+def _scan_changes(existing: dict, meta: dict, i13: str, i10: str) -> dict:
+    """What a scan would write to an existing record (owner rule 4), as {field: value}."""
     changes: dict = {"isbn13": i13, "isbn10": i10}
-    for k in EDITION_FIELDS[2:]:
+    for k in EDITION_FIELDS:
         if meta.get(k):
             changes[k] = meta[k]
     for k in BLANK_FILL_FIELDS:
@@ -222,7 +218,58 @@ async def apply_isbn(book_id: int, body: ApplyIsbn):
     has_own_cover = existing.get("cover_file") and not existing.get("cover_url")
     if meta.get("cover_url") and not has_own_cover:
         changes["cover_url"] = meta["cover_url"]
-    return db.update_book(book_id, await _with_cover(changes, existing))
+    return changes
+
+
+def _preview(existing: dict, changes: dict) -> list[dict]:
+    """The changes that would actually alter the record, one row per user-facing field."""
+    rows = []
+    if (changes["isbn13"], changes["isbn10"]) != (existing["isbn13"], existing["isbn10"]):
+        rows.append({"field": "isbn", "old": existing["isbn13"] or existing["isbn10"], "new": changes["isbn13"]})
+    for k, new in changes.items():
+        if k in ("isbn13", "isbn10"):
+            continue
+        old = existing.get(k)
+        if str(old if old is not None else "") != str(new):
+            rows.append({"field": k, "old": old if old is not None else "", "new": new})
+    for r in rows:
+        r["label"] = SCAN_LABELS[r["field"]]
+    return rows
+
+
+async def _scan_plan(book_id: int, isbn: str) -> tuple[dict, dict, bool]:
+    existing = db.get_book(book_id)
+    if not existing:
+        raise HTTPException(404, "Book not found")
+    clean = db.clean_isbn(isbn)
+    if not db.valid_isbn(clean):
+        raise HTTPException(422, "That doesn't look like a valid ISBN")
+    i13, i10 = db.normalize_isbns(clean, None)
+    meta = await lookup.lookup_isbn(clean)
+    return existing, _scan_changes(existing, meta or {}, i13, i10), bool(meta)
+
+
+@app.post("/api/books/{book_id}/apply-isbn/preview")
+async def preview_apply_isbn(book_id: int, body: ApplyIsbn):
+    """What scanning this barcode would change on the record (old -> new), so the user can untick fields."""
+    existing, changes, found = await _scan_plan(book_id, body.isbn)
+    return {"found": found, "changes": _preview(existing, changes)}
+
+
+@app.post("/api/books/{book_id}/apply-isbn")
+async def apply_isbn(book_id: int, body: ApplyIsbn):
+    """Update an existing record from a scanned barcode."""
+    existing, changes, _found = await _scan_plan(book_id, body.isbn)
+    if body.fields is not None:
+        wanted = set(body.fields)
+        if "isbn" not in wanted:
+            changes.pop("isbn13", None)
+            changes.pop("isbn10", None)
+        changes = {k: v for k, v in changes.items() if k in wanted or k in ("isbn13", "isbn10")}
+    try:
+        return db.update_book(book_id, await _with_cover(changes, existing))
+    except db.IsbnError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.get("/api/lookup")

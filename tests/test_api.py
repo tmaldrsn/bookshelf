@@ -90,3 +90,33 @@ def test_books_endpoint_reports_real_total_and_pages(client, add):
     assert len(r.json()) == 20 and r.json()[0]["title"] == "Book 100"
     r = client.get("/api/books", params={"owner": "Sam", "limit": 10})
     assert len(r.json()) == 10 and r.headers["X-Total-Count"] == "60"
+
+
+def test_apply_isbn_preview_lists_old_and_new_without_changing_anything(client, lookups, add):
+    scan_meta(lookups)
+    book = add("Dune", authors="F. Herbert", publisher="Old Press", published_year="2005", owner="Sam")
+    res = client.post(f"/api/books/{book['id']}/apply-isbn/preview", json={"isbn": DUNE}).json()
+    by_field = {c["field"]: c for c in res["changes"]}
+    assert by_field["publisher"]["old"] == "Old Press" and by_field["publisher"]["new"] == "Ace"
+    assert by_field["isbn"]["new"] == DUNE and by_field["page_count"]["new"] == 612
+    assert "published_year" not in by_field          # same value: nothing to review
+    assert "authors" not in by_field                 # filled already, so a scan leaves it alone
+    assert db.get_book(book["id"])["publisher"] == "Old Press"
+
+
+def test_apply_isbn_with_fields_keeps_what_the_user_unticked(client, lookups, add):
+    scan_meta(lookups)
+    book = add("Dune", publisher="Old Press", page_count=1)
+    out = client.post(f"/api/books/{book['id']}/apply-isbn",
+                      json={"isbn": DUNE, "fields": ["isbn", "page_count"]}).json()
+    assert out["publisher"] == "Old Press"           # unticked: kept
+    assert out["page_count"] == 612 and out["isbn13"] == DUNE
+    out = client.post(f"/api/books/{book['id']}/apply-isbn", json={"isbn": DUNE, "fields": ["publisher"]}).json()
+    assert out["publisher"] == "Ace"
+
+
+def test_apply_isbn_without_the_isbn_field_leaves_isbns_alone(client, lookups, add):
+    scan_meta(lookups)
+    book = add("Dune", isbn13="9780345339683")
+    out = client.post(f"/api/books/{book['id']}/apply-isbn", json={"isbn": DUNE, "fields": ["publisher"]}).json()
+    assert out["isbn13"] == "9780345339683" and out["publisher"] == "Ace"

@@ -1,7 +1,7 @@
 /* Scan view: camera, photo and typed-ISBN lookups, and the scan result card. */
 import { api } from './api.js';
 import { state } from './state.js';
-import { stopCamera, startScanner, decodePhoto } from './scanner.js';
+import { stopCamera, startScanner, decodePhoto, onCameraResume } from './scanner.js';
 import { bookItem, coverHTML, ownerOptions } from './ui.js';
 import { $, $$, esc, store, toast, view } from './util.js';
 
@@ -54,6 +54,7 @@ export async function renderBarcode(_m, params) {
   }
 
   async function begin() {
+    onCameraResume(begin);   // come back on after the app was in the background
     try {
       await startScanner($('#cam'), handle);
     } catch (e) {
@@ -89,6 +90,7 @@ function showScanResult(result, data, resume, target) {
   const b = data.book;
   const exact = data.exact;
   const candidates = data.candidates;
+  const targetInExact = !!target && exact.some((e) => e.id === target.id);
   const bookCard = `<div class="item" style="margin-bottom:12px">${coverHTML({ cover: b.cover_url, title: b.title })}
       <div class="meta"><div class="title">${esc(b.title || 'Unknown title')}</div>
       <div class="authors">${esc(b.authors)}</div>
@@ -96,10 +98,23 @@ function showScanResult(result, data, resume, target) {
 
   let html = '';
   if (exact.length) {
-    html += `<div class="verdict own"><span class="mark">✓</span><div>${target && exact.some((e) => e.id === target.id) ? 'Already up to date' : 'You own this'}
+    html += `<div class="verdict own"><span class="mark">✓</span><div>${targetInExact ? 'Already up to date' : 'You own this'}
         <div class="sub">${esc(exact.map((e) => (e.owner || 'In library') + (e.edition ? ` · ${e.edition}` : '')).join(', '))}</div></div></div>
       <div class="list" style="margin-bottom:12px">${exact.map(bookItem).join('')}</div>`;
-    if (data.found) html += `<button class="btn block" data-refresh="${exact[0].id}" style="margin-bottom:10px">Refresh its details from this scan</button>`;
+    // Scanning from a record's page updates that record, even when another copy already has this ISBN.
+    const refreshId = target && targetInExact ? target.id : exact[0].id;
+    if (data.found && !(target && !targetInExact)) {
+      html += `<button class="btn block" data-refresh="${refreshId}" style="margin-bottom:10px">Refresh its details from this scan</button>`;
+    }
+    // Another record of the same book (e.g. the other owner's copy) can take this ISBN too.
+    if (candidates.length) {
+      html += `<h2>${target ? 'The book you scanned for' : 'Another copy?'}</h2>` + candidates.map((c) => `<div class="card" style="margin-bottom:10px">
+          <div class="list">${bookItem(c)}</div>
+          <button class="btn primary block" data-apply="${c.id}" style="margin-top:10px">${target
+            ? `Attach this ISBN to “${esc(c.title.length > 28 ? c.title.slice(0, 26) + '…' : c.title)}”`
+            : `Also attach to ${c.owner ? `${esc(c.owner)}’s` : 'this'} copy`}</button>
+        </div>`).join('');
+    }
   } else if (candidates.length) {
     html += `<div class="verdict maybe"><span class="mark">?</span><div>${target ? 'Update this record?' : 'Is this one of yours?'}
         <div class="sub">${target ? 'This attaches the scanned ISBN and edition details' : 'Matches a book in your library that has no ISBN yet'}</div></div></div>
@@ -138,17 +153,47 @@ function showScanResult(result, data, resume, target) {
   result.innerHTML = html;
   $('#next').onclick = resume;
 
-  const applyTo = async (id, btn) => {
-    btn.disabled = true;
-    try {
-      const updated = await api(`/api/books/${id}/apply-isbn`, { json: { isbn: b.isbn13 } });
-      toast(`Updated “${updated.title}”`);
-      if (target) location.hash = `#/book/${updated.id}`;   // came from a record: go back to it
-      else resume();                                         // batch mode: keep scanning
-    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  const done = (updated) => {
+    toast(`Updated “${updated.title}”`);
+    if (target) location.hash = `#/book/${updated.id}`;   // came from a record: go back to it
+    else resume();                                         // batch mode: keep scanning
   };
-  $$('[data-apply]', result).forEach((btn) => { btn.onclick = () => applyTo(btn.dataset.apply, btn); });
-  $$('[data-refresh]', result).forEach((btn) => { btn.onclick = () => applyTo(btn.dataset.refresh, btn); });
+
+  /** Show old -> new for each field the scan would change, and let the user untick any to keep. */
+  const review = async (id, btn) => {
+    btn.disabled = true;
+    let pre;
+    try { pre = await api(`/api/books/${id}/apply-isbn/preview`, { json: { isbn: b.isbn13 } }); } catch (e) {
+      toast(e.message, true);
+      btn.disabled = false;
+      return;
+    }
+    if (!pre.changes.length) {
+      toast('Already up to date');
+      if (target) location.hash = `#/book/${id}`; else resume();
+      return;
+    }
+    const short = (v) => { const t = String(v ?? ''); return t.length > 80 ? `${t.slice(0, 78)}…` : t; };
+    result.innerHTML = `<div class="verdict maybe"><span class="mark">?</span><div>Review the changes
+        <div class="sub">Untick anything you want to keep as it is</div></div></div>
+      <div class="card">${pre.changes.map((c) => `<label class="chg">
+          <input type="checkbox" checked data-field="${esc(c.field)}">
+          <span><strong>${esc(c.label)}</strong><br>
+            <span class="muted">${c.old === '' || c.old == null ? '(empty)' : esc(short(c.old))}</span> →
+            <span>${esc(short(c.new))}</span></span></label>`).join('')}</div>
+      <button class="btn primary block big" id="applyChecked">Apply selected</button>
+      <button class="btn block" id="cancelReview" style="margin-top:10px">Cancel</button>`;
+    $('#cancelReview').onclick = () => showScanResult(result, data, resume, target);
+    $('#applyChecked').onclick = async () => {
+      const fields = $$('input[data-field]:checked', result).map((el) => el.dataset.field);
+      $('#applyChecked').disabled = true;
+      try {
+        done(await api(`/api/books/${id}/apply-isbn`, { json: { isbn: b.isbn13, fields } }));
+      } catch (e) { toast(e.message, true); $('#applyChecked').disabled = false; }
+    };
+  };
+  $$('[data-apply]', result).forEach((btn) => { btn.onclick = () => review(btn.dataset.apply, btn); });
+  $$('[data-refresh]', result).forEach((btn) => { btn.onclick = () => review(btn.dataset.refresh, btn); });
 
   if ($('#manual', result)) $('#manual').onclick = () => { state.draft = { isbn13: b.isbn13, isbn10: b.isbn10 }; location.hash = '#/add'; };
   if ($('#addScanned', result)) $('#addScanned').onclick = async () => {

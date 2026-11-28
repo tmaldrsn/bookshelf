@@ -1,0 +1,89 @@
+/* Book detail view. */
+import { api } from './api.js';
+import { chips, coverHTML } from './ui.js';
+import { $, esc, filePicker, ICON_CAMERA, shrink, toast, todayISO, view } from './util.js';
+
+// ---------- Book detail ----------
+
+export async function renderBook(m) {
+  let b;
+  try { b = await api(`/api/books/${m[1]}`); } catch (e) {
+    view.innerHTML = `<a class="back" href="#/library">‹ Library</a><p>${esc(e.message)}</p>`;
+    return;
+  }
+  const fact = (label, value) => (value ? `<dt>${label}</dt><dd>${esc(value)}</dd>` : '');
+  view.innerHTML = `
+    <a class="back" href="javascript:history.back()">‹ Back</a>
+    <div class="detail-head">
+      ${coverHTML(b)}
+      <div>
+        <h1>${esc(b.title)}</h1>
+        ${b.subtitle ? `<p class="muted">${esc(b.subtitle)}</p>` : ''}
+        <p><strong>${esc(b.authors)}</strong></p>
+        <div>${chips(b)}</div>
+        <div style="margin-top:4px">${b.tags.map((t) => `<span class="chip">#${esc(t)}</span>`).join('')}</div>
+      </div>
+    </div>
+    <div class="card"><dl class="facts">
+      ${fact('Edition', b.edition)}
+      ${fact('Series', [b.series, b.series_number && `#${b.series_number}`].filter(Boolean).join(' '))}
+      ${fact('Owner', b.owner)}
+      ${fact('Format', b.format)}
+      ${fact('Publisher', b.publisher)}
+      ${fact('Published', b.published_year)}
+      ${fact('Pages', b.page_count)}
+      ${fact('ISBN-13', b.isbn13)}
+      ${fact('ISBN-10', b.isbn10)}
+      ${fact('Copies', b.copies > 1 ? b.copies : '')}
+      ${fact('Added', (b.created_at || '').slice(0, 10))}
+    </dl></div>
+    <div class="card readcard">
+      <div class="readrow">
+        <div><strong>${b.read_at ? '✓ Read' : 'Not read yet'}</strong></div>
+        <button class="btn ${b.read_at ? '' : 'primary'}" id="toggleRead" style="flex:none">${b.read_at ? 'Mark unread' : 'Mark as read'}</button>
+      </div>
+      ${b.read_at ? `<div class="field" style="margin:10px 0 0"><label for="readAt">Finished on</label>
+        <input type="date" id="readAt" value="${esc(b.read_at)}" max="${todayISO()}"></div>` : ''}
+    </div>
+    ${b.notes ? `<h2>Notes</h2><div class="card description">${esc(b.notes)}</div>` : ''}
+    ${b.description ? `<h2>Description</h2><div class="card description small">${esc(b.description)}</div>` : ''}
+    <div class="actions">
+      <a class="btn primary" href="#/scan?book=${b.id}">${ICON_CAMERA} ${b.isbn13 || b.isbn10 ? 'Re-scan barcode' : 'Scan barcode'}</a>
+    </div>
+    <div class="actions">
+      <button class="btn" id="takePhoto">${ICON_CAMERA} Take photo</button>
+      <button class="btn" id="uploadPhoto">Upload photo</button>
+    </div>
+    <div class="actions">
+      <a class="btn" href="#/book/${b.id}/edit">Edit</a>
+      <button class="btn danger" id="del">Delete</button>
+    </div>`;
+  const sendPhoto = async (file) => {
+    const fd = new FormData();
+    fd.append('image', await shrink(file, 1600), 'cover.jpg');
+    try {
+      await api(`/api/books/${b.id}/cover`, { method: 'POST', body: fd });
+      toast('Photo saved');
+      renderBook(m);
+    } catch (e) { toast(e.message, true); }
+  };
+  const setRead = async (read_at) => {
+    try {
+      await api(`/api/books/${b.id}`, { method: 'PUT', json: { read_at } });
+      toast(read_at ? 'Marked as read' : 'Marked unread');
+      renderBook(m);
+    } catch (e) { toast(e.message, true); }
+  };
+  $('#toggleRead').onclick = () => setRead(b.read_at ? '' : todayISO());
+  if ($('#readAt')) $('#readAt').onchange = (e) => { if (e.target.value) setRead(e.target.value); };
+  $('#takePhoto').onclick = () => filePicker(sendPhoto);
+  $('#uploadPhoto').onclick = () => filePicker(sendPhoto, { capture: false });
+  $('#del').onclick = async () => {
+    if (!confirm(`Delete “${b.title}” from your library?`)) return;
+    try {
+      await api(`/api/books/${b.id}`, { method: 'DELETE' });
+      toast('Deleted');
+      location.hash = '#/library';
+    } catch (e) { toast(e.message, true); }
+  };
+}

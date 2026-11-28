@@ -1,0 +1,177 @@
+/* Add and Edit views, and the shared book form. */
+import { api } from './api.js';
+import { CONFIG, loadConfig, state } from './state.js';
+import { coverHTML, ownerOptions } from './ui.js';
+import { $, esc, filePicker, ICON_CAMERA, shrink, store, toast, view } from './util.js';
+
+// ---------- Add / Edit ----------
+
+const EMPTY = {
+  title: '', subtitle: '', authors: '', isbn13: '', isbn10: '', publisher: '', published_year: '',
+  series: '', series_number: '', edition: '', format: '', page_count: null, description: '',
+  owner: '', location: '', tags: [], notes: '', cover_url: '', copies: 1,
+};
+
+function bookForm(b) {
+  const f = (name, label, attrs = '') => `<div class="field"><label for="f_${name}">${label}</label>
+      <input type="text" id="f_${name}" name="${name}" value="${esc(b[name] ?? '')}" ${attrs}></div>`;
+  return `
+  <form class="form" id="bookForm" autocomplete="off">
+    <div class="row" style="align-items:flex-start;margin-bottom:12px">
+      <div style="flex:none" id="coverPrev">${coverHTML(b)}</div>
+      <div>${f('title', 'Title *', 'required')}</div>
+    </div>
+    ${f('subtitle', 'Subtitle')}
+    ${f('authors', 'Author(s)', 'placeholder="Separate with commas"')}
+    <div class="grid2">${f('series', 'Series')}${f('series_number', 'Series #', 'inputmode="decimal"')}</div>
+    <div class="field"><label for="f_edition">Special edition details</label>
+      <input type="text" id="f_edition" name="edition" value="${esc(b.edition)}"
+             placeholder="e.g. Signed first edition, Folio Society, sprayed edges">
+    </div>
+    <div class="grid2">
+      <div class="field"><label for="f_owner">Owner</label><select id="f_owner" name="owner">${ownerOptions(b.owner)}</select></div>
+      <div class="field"><label for="f_format">Format</label><select id="f_format" name="format">
+        <option value="">—</option>${CONFIG.formats.map((x) => `<option ${x === b.format ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+      </select></div>
+    </div>
+    <div class="field"><label for="f_copies">Copies</label>
+      <input type="number" id="f_copies" name="copies" min="1" value="${esc(b.copies || 1)}" inputmode="numeric"></div>
+    <div class="field"><label for="f_tags">Tags</label>
+      <input type="text" id="f_tags" name="tags" value="${esc((b.tags || []).join(', '))}" placeholder="fantasy, to-read, gift">
+      <div class="hint" id="tagSuggest">${CONFIG.tags.slice(0, 12).map((t) => `<button type="button" class="chip" data-tag="${esc(t)}" style="border:0;cursor:pointer">+ ${esc(t)}</button>`).join('')}</div>
+    </div>
+    <div class="grid2">${f('isbn13', 'ISBN-13', 'inputmode="numeric"')}${f('isbn10', 'ISBN-10')}</div>
+    <div class="grid2">${f('publisher', 'Publisher')}${f('published_year', 'Year', 'inputmode="numeric"')}</div>
+    <div class="grid2">
+      <div class="field"><label for="f_page_count">Pages</label>
+        <input type="number" id="f_page_count" name="page_count" value="${esc(b.page_count ?? '')}" inputmode="numeric"></div>
+      ${f('cover_url', 'Cover image URL', 'type="url"')}
+    </div>
+    <div class="field"><label for="f_notes">Notes</label><textarea id="f_notes" name="notes">${esc(b.notes)}</textarea></div>
+    <div class="field"><label for="f_description">Description</label><textarea id="f_description" name="description">${esc(b.description)}</textarea></div>
+    <div class="sticky-actions"><button class="btn primary block big" type="submit">Save book</button></div>
+  </form>`;
+}
+
+function wireForm(onSubmit) {
+  const form = $('#bookForm');
+  $('#tagSuggest').onclick = (e) => {
+    const tag = e.target.dataset.tag;
+    if (!tag) return;
+    const input = form.tags;
+    const tags = input.value.split(',').map((t) => t.trim()).filter(Boolean);
+    if (!tags.includes(tag)) tags.push(tag);
+    input.value = tags.join(', ');
+  };
+  form.cover_url.addEventListener('change', () => {
+    $('#coverPrev').innerHTML = coverHTML({ cover: form.cover_url.value, title: form.title.value });
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    data.tags = data.tags.split(',').map((t) => t.trim()).filter(Boolean);
+    data.page_count = data.page_count ? parseInt(data.page_count, 10) : null;
+    data.copies = parseInt(data.copies, 10) || 1;
+    if (data.owner) store('lastOwner', data.owner);
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    try { await onSubmit(data); } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
+  };
+}
+
+function fillForm(b) {
+  const form = $('#bookForm');
+  for (const [k, v] of Object.entries(b)) {
+    const el = form.elements[k];
+    if (!el || v == null || v === '') continue;
+    if (k === 'tags') {
+      const merged = new Set([...el.value.split(',').map((t) => t.trim()).filter(Boolean), ...v]);
+      el.value = [...merged].join(', ');
+    } else if (el.tagName === 'SELECT') {
+      if (![...el.options].some((o) => o.value === v)) el.add(new Option(v, v));
+      el.value = v;
+    } else {
+      el.value = v;
+    }
+  }
+  $('#coverPrev').innerHTML = coverHTML({ cover: b.cover_url, title: b.title });
+}
+
+export async function renderAdd(_m, params) {
+  await loadConfig();
+  const draft = { ...EMPTY, owner: store('lastOwner') || '', ...(state.draft || {}) };
+  state.draft = null;
+  view.innerHTML = `
+    <h1>Add a book</h1>
+    <div class="card" style="margin-bottom:16px">
+      <label class="small muted" for="lq" style="font-weight:600">Autofill from Google Books / Open Library</label>
+      <div class="row" style="margin-top:6px">
+        <input id="lq" type="search" placeholder="Title, author, or ISBN" enterkeyhint="search" value="${esc(params.get('q') || '')}">
+        <button class="btn" id="lgo" style="flex:none">Find</button>
+      </div>
+      <div id="cands" class="candidates"></div>
+    </div>
+    ${bookForm(draft)}`;
+
+  const lookupRun = async () => {
+    const q = $('#lq').value.trim();
+    if (!q) return;
+    const cands = $('#cands');
+    cands.innerHTML = '<div class="spinner"></div>';
+    try {
+      const found = await api(`/api/lookup?q=${encodeURIComponent(q)}`);
+      cands.innerHTML = found.length ? found.map((c, i) => `<button type="button" class="item" data-i="${i}">
+          ${coverHTML({ cover: c.cover_url, title: c.title })}
+          <div class="meta"><div class="title">${esc(c.title)}</div><div class="authors">${esc(c.authors)}</div>
+          <div class="small muted">${esc([c.publisher, c.published_year, c.isbn13].filter(Boolean).join(' · '))}</div></div>
+        </button>`).join('') : '<p class="muted small">Nothing found. Fill in the form by hand.</p>';
+      cands.onclick = (e) => {
+        const btn = e.target.closest('[data-i]');
+        if (!btn) return;
+        const c = found[+btn.dataset.i];
+        fillForm({ ...c, tags: (c.categories || []).slice(0, 2).map((t) => t.toLowerCase()) });
+        cands.innerHTML = '<p class="small" style="color:var(--good);font-weight:600">✓ Filled in. Check the details, then save.</p>';
+      };
+    } catch (err) { cands.innerHTML = `<p class="muted small">${esc(err.message)}</p>`; }
+  };
+  $('#lgo').onclick = lookupRun;
+  $('#lq').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lookupRun(); } });
+  if (params.get('q') && !draft.title) lookupRun();
+
+  wireForm(async (data) => {
+    // Warn about duplicates before saving.
+    const probe = data.isbn13 || data.isbn10 || data.title;
+    const dupes = await api(`/api/search?q=${encodeURIComponent(probe)}&limit=5`);
+    const same = dupes.filter((d) => d.title.toLowerCase() === data.title.trim().toLowerCase()
+      || (data.isbn13 && d.isbn13 === data.isbn13.replace(/[^0-9X]/gi, '')));
+    if (same.length && !confirm(`You already have “${same[0].title}”${same[0].owner ? ` (${same[0].owner})` : ''}. Add it anyway?`)) return;
+    const book = await api('/api/books', { json: data });
+    toast('Book added');
+    location.hash = `#/book/${book.id}`;
+  });
+}
+
+export async function renderEdit(m) {
+  await loadConfig();
+  const b = await api(`/api/books/${m[1]}`);
+  view.innerHTML = `
+    <a class="back" href="#/book/${b.id}">‹ Cancel</a>
+    <div class="topbar"><h1>Edit book</h1>
+      <button class="btn" id="coverPhoto" style="flex:none">${ICON_CAMERA} Cover photo</button></div>
+    ${bookForm(b)}`;
+  wireForm(async (data) => {
+    await api(`/api/books/${b.id}`, { method: 'PUT', json: data });
+    toast('Saved');
+    location.hash = `#/book/${b.id}`;
+  });
+  $('#coverPhoto').onclick = () => filePicker(async (file) => {
+    const fd = new FormData();
+    fd.append('image', await shrink(file, 1600), 'cover.jpg');
+    try {
+      const updated = await api(`/api/books/${b.id}/cover`, { method: 'POST', body: fd });
+      $('#coverPrev').innerHTML = coverHTML(updated);
+      $('#bookForm').cover_url.value = '';
+      toast('Cover updated');
+    } catch (e) { toast(e.message, true); }
+  });
+}

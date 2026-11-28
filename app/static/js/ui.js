@@ -1,0 +1,40 @@
+/* Markup helpers shared by several views. */
+import { CONFIG } from './state.js';
+import { esc } from './util.js';
+
+export function coverHTML(b, cls = 'cover') {
+  const src = b.cover || b.cover_url;
+  if (src) return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'${cls} placeholder',textContent:${esc(JSON.stringify(b.title || ''))}}))">`;
+  return `<div class="${cls} placeholder">${esc(b.title)}</div>`;
+}
+
+export function chips(b) {
+  const out = [];
+  if (b.read_at) out.push(`<span class="chip good">✓ Read ${esc(b.read_at)}</span>`);
+  if (b.owner) out.push(`<span class="chip owner">${esc(b.owner)}</span>`);
+  if (b.format) out.push(`<span class="chip">${esc(b.format)}</span>`);
+  if (b.edition) out.push(`<span class="chip edition">${esc(b.edition.length > 40 ? b.edition.slice(0, 38) + '…' : b.edition)}</span>`);
+  if (b.copies > 1) out.push(`<span class="chip">${b.copies} copies</span>`);
+  return out.join('');
+}
+
+export function bookItem(b) {
+  return `<a class="item" href="#/book/${b.id}">
+    ${coverHTML(b)}
+    <div class="meta">
+      <div class="title">${esc(b.title)}${b.subtitle ? `<span class="muted" style="font-weight:500">: ${esc(b.subtitle)}</span>` : ''}</div>
+      <div class="authors">${esc(b.authors)}</div>
+      <div class="chips">${chips(b)}</div>
+    </div>
+  </a>`;
+}
+
+export function ownerOptions(selected) {
+  const owners = [...new Set([...CONFIG.owners, ...(selected ? [selected] : [])])];
+  return `<option value="">—</option>` + owners.map((o) =>
+    `<option ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('');
+}
+
+export function datalist(id, values) {
+  return `<datalist id="${id}">${values.map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
+}

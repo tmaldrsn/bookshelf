@@ -53,6 +53,8 @@ def page(server):
             pytest.skip("no Chromium or Chrome available")
         ctx = browser.new_context(viewport={"width": 390, "height": 844})
         pg = ctx.new_page()
+        pg.js_errors = []
+        pg.on("pageerror", lambda e: pg.js_errors.append(str(e)))
         pg.goto(server)
         yield pg
         browser.close()
@@ -88,3 +90,9 @@ def test_search_add_edit_and_scan(page, server):
     page.fill("#isbnIn", DUNE)
     page.press("#isbnIn", "Enter")
     expect(page.locator("#scanResult .verdict")).to_be_visible()
+
+    # Library lists the book.
+    page.goto(f"{server}/#/library")
+    expect(page.locator(".grid .gt")).to_have_text("Dune Revised")
+
+    assert page.js_errors == []

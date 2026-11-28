@@ -1,7 +1,7 @@
 /* Scan view: camera, photo and typed-ISBN lookups, and the scan result card. */
 import { api } from './api.js';
 import { state } from './state.js';
-import { stopCamera, startScanner, decodePhoto, onCameraResume } from './scanner.js';
+import { cameraMessage, stopCamera, startScanner, decodePhoto, onCameraResume } from './scanner.js';
 import { bookItem, coverHTML, ownerOptions } from './ui.js';
 import { $, $$, esc, store, toast, view } from './util.js';
 
@@ -59,7 +59,7 @@ export async function renderBarcode(_m, params) {
       await startScanner($('#cam'), handle);
     } catch (e) {
       $('#camwrap').classList.add('hidden');
-      result.innerHTML = `<div class="warnbox">${esc(e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow it in your browser settings, or type the ISBN.' : e.message)}</div>`;
+      result.innerHTML = `<div class="warnbox">${esc(cameraMessage(e))}</div>`;
     }
   }
 

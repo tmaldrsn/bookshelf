@@ -1,7 +1,7 @@
 /* Library view. */
 import { apiList } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
-import { coverHTML } from './ui.js';
+import { coverHTML, errorHTML } from './ui.js';
 import { $, $$, esc, view } from './util.js';
 
 // ---------- Library ----------
@@ -45,7 +45,13 @@ export async function renderLibrary(_m, params) {
     const qs = (offset) => new URLSearchParams({
       owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read, limit: PAGE, offset,
     });
-    const first = await apiList(`/api/books?${qs(0)}`);
+    let first;
+    try { first = await apiList(`/api/books?${qs(0)}`); } catch (e) {
+      if (mine !== run) return;
+      $('#grid').innerHTML = errorHTML(e);
+      $('#retry').onclick = load;
+      return;
+    }
     if (mine !== run) return;
     $('#libcount').textContent = counter(first.total);
     if (!first.items.length) {

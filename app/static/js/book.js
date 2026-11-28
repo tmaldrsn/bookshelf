@@ -1,6 +1,7 @@
 /* Book detail view. */
 import { api } from './api.js';
-import { chips, coverHTML } from './ui.js';
+import { state } from './state.js';
+import { chips, coverHTML, errorHTML } from './ui.js';
 import { $, esc, filePicker, ICON_CAMERA, localDate, shrink, toast, todayISO, view } from './util.js';
 
 // ---------- Book detail ----------
@@ -8,12 +9,13 @@ import { $, esc, filePicker, ICON_CAMERA, localDate, shrink, toast, todayISO, vi
 export async function renderBook(m) {
   let b;
   try { b = await api(`/api/books/${m[1]}`); } catch (e) {
-    view.innerHTML = `<a class="back" href="#/library">‹ Library</a><p>${esc(e.message)}</p>`;
+    view.innerHTML = `<a class="back" href="#/library">‹ Library</a>${errorHTML(e)}`;
+    $('#retry').onclick = () => renderBook(m);
     return;
   }
   const fact = (label, value) => (value ? `<dt>${label}</dt><dd>${esc(value)}</dd>` : '');
   view.innerHTML = `
-    <a class="back" href="javascript:history.back()">‹ Back</a>
+    <a class="back" href="#/library" id="backLink">‹ Back</a>
     <div class="detail-head">
       ${coverHTML(b)}
       <div>
@@ -58,6 +60,8 @@ export async function renderBook(m) {
       <a class="btn" href="#/book/${b.id}/edit">Edit</a>
       <button class="btn danger" id="del">Delete</button>
     </div>`;
+  // Back goes to the previous screen inside the app; opened directly, it goes to the Library instead of leaving.
+  $('#backLink').onclick = (e) => { if (state.nav > 0) { e.preventDefault(); history.back(); } };
   const sendPhoto = async (file) => {
     const fd = new FormData();
     fd.append('image', await shrink(file, 1600), 'cover.jpg');

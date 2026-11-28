@@ -8,7 +8,14 @@ export async function apiFull(path, opts = {}) {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(opts.json);
   }
-  const res = await fetch(path, init);
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new Error(navigator.onLine === false
+      ? "You're offline. Reconnect and try again."
+      : "Can't reach the library server. Check your connection and try again.");
+  }
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {

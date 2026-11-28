@@ -171,3 +171,17 @@ function focusContinuously(stream) {
     if (Object.keys(adv).length) track.applyConstraints({ advanced: [adv] });
   } catch { /* not supported */ }
 }
+
+/** A sentence a person can act on, instead of the browser's "Requested device not found". */
+export function cameraMessage(e) {
+  const tail = 'You can still type the ISBN below or take a photo of the barcode.';
+  switch (e && e.name) {
+    case 'NotAllowedError':
+    case 'SecurityError': return `Camera permission was denied. Allow it in your browser settings. ${tail}`;
+    case 'NotFoundError':
+    case 'OverconstrainedError': return `No camera was found on this device. ${tail}`;
+    case 'NotReadableError':
+    case 'AbortError': return `The camera is busy or could not start. Close other apps using it and try again. ${tail}`;
+    default: return e && e.message ? `${e.message} ${tail}` : tail;
+  }
+}

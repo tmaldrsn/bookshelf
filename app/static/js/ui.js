@@ -38,3 +38,9 @@ export function ownerOptions(selected) {
 export function datalist(id, values) {
   return `<datalist id="${id}">${values.map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
 }
+
+/** One look for "that didn't load": the message and a Retry button (wired by the caller via #retry). */
+export function errorHTML(err, retry = true) {
+  return `<div class="empty"><div class="verdict none" style="text-align:left"><span class="mark">!</span><div>Couldn't load this
+      <div class="sub">${esc(err.message || err)}</div></div></div>${retry ? '<p><button class="btn" id="retry">Try again</button></p>' : ''}</div>`;
+}

@@ -1,7 +1,7 @@
 /* Add and Edit views, and the shared book form. */
 import { api } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
-import { coverHTML, ownerOptions } from './ui.js';
+import { coverHTML, errorHTML, ownerOptions } from './ui.js';
 import { $, esc, filePicker, ICON_CAMERA, isbnProblem, shrink, store, toast, view } from './util.js';
 
 // ---------- Add / Edit ----------
@@ -188,7 +188,12 @@ export async function renderAdd(_m, params) {
 
 export async function renderEdit(m) {
   await loadConfig();
-  const b = await api(`/api/books/${m[1]}`);
+  let b;
+  try { b = await api(`/api/books/${m[1]}`); } catch (e) {
+    view.innerHTML = `<a class="back" href="#/library">‹ Library</a>${errorHTML(e)}`;
+    $('#retry').onclick = () => renderEdit(m);
+    return;
+  }
   view.innerHTML = `
     <a class="back" href="#/book/${b.id}">‹ Cancel</a>
     <div class="topbar"><h1>Edit book</h1>

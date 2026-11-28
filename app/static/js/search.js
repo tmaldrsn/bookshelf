@@ -1,7 +1,7 @@
 /* Search (home) view. */
 import { api } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
-import { bookItem } from './ui.js';
+import { bookItem, errorHTML } from './ui.js';
 import { $, debounce, esc, view, ICON_CAMERA } from './util.js';
 
 // ---------- Search (home) ----------
@@ -23,17 +23,19 @@ export function renderSearch() {
   const results = $('#results');
   const clear = $('#clear');
 
+  let runId = 0;   // a slower, older response must never overwrite newer results
   const run = async () => {
+    const id = ++runId;
     const q = input.value.trim();
     state.q = input.value;
     clear.classList.toggle('hidden', !q);
-    if (!q) return showHome(results);
+    if (!q) return showHome(results, () => id === runId);
     try {
       const res = await api(`/api/search?q=${encodeURIComponent(q)}`);
-      if (input.value.trim() !== q) return; // a newer search is in flight
+      if (id !== runId) return; // a newer search is in flight
       results.innerHTML = searchResultsHTML(q, res);
     } catch (e) {
-      results.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+      if (id === runId) results.innerHTML = errorHTML(e, false);
     }
   };
   input.addEventListener('input', debounce(run, 120));
@@ -67,8 +69,9 @@ function searchResultsHTML(q, res) {
   return html + capped;
 }
 
-async function showHome(results) {
+async function showHome(results, current = () => true) {
   await loadConfig();
+  if (!current()) return;
   if (!CONFIG.count) {
     results.innerHTML = `<div class="empty"><div class="big">📚</div>
       <p>Your library is empty.</p>
@@ -76,7 +79,12 @@ async function showHome(results) {
       <p class="small">or <a href="#/add">add a book by hand</a></p></div>`;
     return;
   }
-  const recent = await api('/api/books?sort=recent&limit=5');
+  let recent;
+  try { recent = await api('/api/books?sort=recent&limit=5'); } catch (e) {
+    if (current()) results.innerHTML = errorHTML(e, false);
+    return;
+  }
+  if (!current()) return;
   const nudge = CONFIG.missing_isbn
     ? `<a class="verdict maybe" href="#/library?missing=1" style="text-decoration:none"><span class="mark">▮▯▮</span>
          <div>${CONFIG.missing_isbn} book${CONFIG.missing_isbn === 1 ? '' : 's'} still need a barcode scan

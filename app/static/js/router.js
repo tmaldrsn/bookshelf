@@ -5,6 +5,7 @@ import { renderBook } from './book.js';
 import { renderAdd, renderEdit } from './form.js';
 import { renderBarcode } from './scan.js';
 import { stopCamera } from './scanner.js';
+import { state } from './state.js';
 import { $$ } from './util.js';
 
 const routes = [
@@ -32,4 +33,4 @@ export function route() {
   location.hash = '#/';
 }
 
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => { state.nav++; route(); });

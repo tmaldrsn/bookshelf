@@ -6,6 +6,7 @@ export const state = {
   q: '',                                   // last search query
   lib: { owner: '', tag: '', sort: 'recent', missing: false, read: '' },
   draft: null,                             // prefilled book for the Add form
+  nav: 0,                                  // hash changes since load, so Back knows if it can go back
   scan: null,                              // last scan results, so going back keeps them
 };
 

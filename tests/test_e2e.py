@@ -239,3 +239,63 @@ def test_add_form_warns_about_a_different_edition(browser, server, add):
     pg.click("text=Save book")
     pg.wait_for_timeout(500)
     assert messages and "different edition" in messages[0]
+
+
+def test_back_on_a_directly_opened_book_goes_to_the_library(browser, server, add):
+    book = add("Dune")
+    pg = open_page(browser, f"{server}/#/book/{book['id']}")
+    pg.click("#backLink")
+    sync_api.expect(pg.locator("h1")).to_have_text("Library")
+    assert pg.url.endswith("#/library")
+
+
+def test_back_inside_the_app_returns_to_the_previous_screen(browser, server, add):
+    book = add("Dune")
+    pg = open_page(browser, f"{server}/#/add")
+    pg.goto(f"{server}/#/book/{book['id']}")   # hash navigation inside the app
+    pg.click("#backLink")
+    sync_api.expect(pg.locator("h1")).to_have_text("Add a book")
+
+
+def test_offline_search_shows_a_friendly_message(browser, server):
+    pg = open_page(browser, server)
+    pg.context.set_offline(True)
+    pg.fill("#q", "dune")
+    sync_api.expect(pg.locator("#results")).to_contain_text("offline")
+    assert "Failed to fetch" not in pg.inner_text("#results")
+
+
+def test_failed_library_request_shows_an_error_and_retry(browser, server, add):
+    add("Dune")
+    pg = open_page(browser, server)
+    pg.route("**/api/books?*", lambda r: r.abort())
+    pg.goto(f"{server}/#/library")
+    sync_api.expect(pg.locator("#retry")).to_be_visible()
+    pg.unroute("**/api/books?*")
+    pg.click("#retry")
+    sync_api.expect(pg.locator(".grid .gt")).to_have_text("Dune")
+
+
+def test_missing_camera_gets_a_friendly_message(browser, server):
+    script = ("navigator.mediaDevices.getUserMedia = () => "
+              "Promise.reject(new DOMException('Requested device not found', 'NotFoundError'));")
+    pg = open_page(browser, f"{server}/#/scan", init_script=script)
+    sync_api.expect(pg.locator("#scanResult")).to_contain_text("No camera was found")
+    assert "Requested device" not in pg.inner_text("#scanResult")
+
+
+def test_slow_home_view_cannot_overwrite_newer_search_results(browser, server, add):
+    add("Dune")
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    pg = ctx.new_page()
+
+    def slow(route):
+        time.sleep(1.0)
+        route.continue_()
+
+    pg.route("**/api/books?sort=recent*", slow)
+    pg.goto(server)                   # the empty-search home view starts loading (slowly)
+    pg.fill("#q", "dune")
+    sync_api.expect(pg.locator(".verdict.own")).to_be_visible()
+    pg.wait_for_timeout(2500)         # the slow home response arrives late
+    sync_api.expect(pg.locator(".verdict.own")).to_be_visible()

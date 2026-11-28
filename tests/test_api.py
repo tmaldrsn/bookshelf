@@ -79,3 +79,14 @@ def test_search_endpoint_returns_verdict_shape(client, add):
     assert res["verdict"] == "similar" and res["owned"] == []
     res = client.get("/api/search", params={"q": "dune"}).json()
     assert res["verdict"] == "owned" and res["owned"][0]["owner"] == "Alex"
+
+
+def test_books_endpoint_reports_real_total_and_pages(client, add):
+    for i in range(120):
+        add(f"Book {i:03d}", owner="Sam" if i % 2 else "Alex")
+    r = client.get("/api/books", params={"limit": 50, "sort": "title"})
+    assert len(r.json()) == 50 and r.headers["X-Total-Count"] == "120"
+    r = client.get("/api/books", params={"limit": 50, "offset": 100, "sort": "title"})
+    assert len(r.json()) == 20 and r.json()[0]["title"] == "Book 100"
+    r = client.get("/api/books", params={"owner": "Sam", "limit": 10})
+    assert len(r.json()) == 10 and r.headers["X-Total-Count"] == "60"

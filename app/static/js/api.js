@@ -1,6 +1,7 @@
 /* Fetch wrapper for the JSON API. */
 
-export async function api(path, opts = {}) {
+/** Like api(), but resolves to {data, res} so callers can read response headers. */
+export async function apiFull(path, opts = {}) {
   const init = { ...opts };
   if (opts.json !== undefined) {
     init.method = init.method || 'POST';
@@ -14,5 +15,16 @@ export async function api(path, opts = {}) {
     const detail = data && data.detail;
     throw new Error(typeof detail === 'string' ? detail : `Request failed (${res.status})`);
   }
-  return data;
+  return { data, res };
+}
+
+export async function api(path, opts = {}) {
+  return (await apiFull(path, opts)).data;
+}
+
+/** One page of a list endpoint plus the real total from X-Total-Count. */
+export async function apiList(path) {
+  const { data, res } = await apiFull(path);
+  const total = parseInt(res.headers.get('X-Total-Count'), 10);
+  return { items: data, total: Number.isNaN(total) ? data.length : total };
 }

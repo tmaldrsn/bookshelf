@@ -40,24 +40,33 @@ def server(lookups):
 
 
 @pytest.fixture
-def page(server):
+def browser():
     with sync_api.sync_playwright() as p:
-        browser = None
+        found = None
         for opts in ({}, {"channel": "chrome"}):
             try:
-                browser = p.chromium.launch(**opts)
+                found = p.chromium.launch(**opts)
                 break
             except Exception:  # noqa: BLE001 - any launch failure means "no browser here"
                 continue
-        if browser is None:
+        if found is None:
             pytest.skip("no Chromium or Chrome available")
-        ctx = browser.new_context(viewport={"width": 390, "height": 844})
-        pg = ctx.new_page()
-        pg.js_errors = []
-        pg.on("pageerror", lambda e: pg.js_errors.append(str(e)))
-        pg.goto(server)
-        yield pg
-        browser.close()
+        yield found
+        found.close()
+
+
+def open_page(browser, url, **ctx_opts):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, **ctx_opts)
+    pg = ctx.new_page()
+    pg.js_errors = []
+    pg.on("pageerror", lambda e: pg.js_errors.append(str(e)))
+    pg.goto(url)
+    return pg
+
+
+@pytest.fixture
+def page(browser, server):
+    return open_page(browser, server)
 
 
 def test_search_add_edit_and_scan(page, server):
@@ -96,3 +105,31 @@ def test_search_add_edit_and_scan(page, server):
     expect(page.locator(".grid .gt")).to_have_text("Dune Revised")
 
     assert page.js_errors == []
+
+
+def test_library_pages_in_and_shows_the_real_count(browser, server, add):
+    for i in range(130):
+        add(f"Book {i:03d}")
+    pg = open_page(browser, f"{server}/#/library")
+    sync_api.expect(pg.locator("#libcount")).to_have_text("130 books")
+    pg.wait_for_selector(".grid a")
+    pg.mouse.wheel(0, 20000)
+    sync_api.expect(pg.locator(".grid a")).to_have_count(130)
+
+
+def test_added_date_is_shown_in_the_local_timezone(browser, server, add):
+    from app import db
+
+    book = add("Late Night")
+    with db.connect() as conn:
+        conn.execute("UPDATE books SET created_at = '2026-01-15 23:30:00' WHERE id = ?", (book["id"],))
+    pg = open_page(browser, f"{server}/#/book/{book['id']}", timezone_id="Pacific/Auckland")  # UTC+13
+    sync_api.expect(pg.locator("dl.facts")).to_contain_text("2026-01-16")
+
+
+def test_isbn_fields_are_checked_as_you_type(page, server):
+    page.goto(f"{server}/#/add")
+    page.fill("#f_isbn13", "9780441013594")
+    sync_api.expect(page.locator("#isbnHint")).to_contain_text("check digit")
+    page.fill("#f_isbn13", "9780441013593")
+    sync_api.expect(page.locator("#isbnHint")).to_have_text("")

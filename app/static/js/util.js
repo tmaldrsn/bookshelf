@@ -62,3 +62,27 @@ export function filePicker(onFile, { capture = true } = {}) {
   input.onchange = () => { if (input.files[0]) onFile(input.files[0]); };
   input.click();
 }
+
+/** A UTC timestamp from the server ("2026-01-15 23:30:00") as a local YYYY-MM-DD date. */
+export function localDate(utc) {
+  if (!utc) return '';
+  const d = new Date(`${utc.replace(' ', 'T')}${/[zZ]|[+-]\d\d:?\d\d$/.test(utc) ? '' : 'Z'}`);
+  if (Number.isNaN(d.getTime())) return utc.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Checksum check for an ISBN-10 or ISBN-13 as the user types (hyphens and spaces allowed). */
+export function isbnProblem(raw, kind) {
+  const v = String(raw || '').replace(/[\s-]/g, '').toUpperCase();
+  if (!v) return '';
+  const want = kind === 13 ? 13 : 10;
+  if (!(want === 13 ? /^\d{13}$/ : /^\d{9}[\dX]$/).test(v)) return `An ISBN-${want} has ${want} ${want === 13 ? 'digits' : 'characters'}.`;
+  let sum = 0;
+  if (want === 13) {
+    for (let i = 0; i < 12; i++) sum += (i % 2 ? 3 : 1) * Number(v[i]);
+    return (10 - (sum % 10)) % 10 === Number(v[12]) ? '' : 'The check digit is wrong. Check the digits.';
+  }
+  for (let i = 0; i < 9; i++) sum += (10 - i) * Number(v[i]);
+  sum += v[9] === 'X' ? 10 : Number(v[9]);
+  return sum % 11 === 0 ? '' : 'The check digit is wrong. Check the digits.';
+}

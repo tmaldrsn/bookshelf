@@ -1,5 +1,5 @@
 /* Library view. */
-import { api } from './api.js';
+import { apiList } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
 import { coverHTML } from './ui.js';
 import { $, $$, esc, view } from './util.js';
@@ -33,15 +33,43 @@ export async function renderLibrary(_m, params) {
     <div id="grid"></div>
     <p class="small muted" style="margin-top:24px;text-align:center"><a href="/api/export.csv">Export CSV</a></p>`;
 
+  const PAGE = 100;
+  const bookCell = (b) => `<a href="#/book/${b.id}"><div class="coverwrap">${coverHTML(b)}${b.read_at ? '<span class="readmark" title="Read">✓</span>' : ''}</div>
+           <div class="gt">${esc(b.title)}</div><div class="ga">${esc(b.authors)}</div></a>`;
+  const counter = (n) => `${n} book${n === 1 ? '' : 's'}`;
+  let run = 0;           // bumped on every reload so a slow older response is ignored
+  let observer = null;
   const load = async () => {
-    const qs = new URLSearchParams({ owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read });
-    const books = await api(`/api/books?${qs}`);
-    $('#libcount').textContent = `${books.length} book${books.length === 1 ? '' : 's'}`;
-    $('#grid').innerHTML = books.length
-      ? `<div class="grid">${books.map((b) => `<a href="#/book/${b.id}"><div class="coverwrap">${coverHTML(b)}${b.read_at ? '<span class="readmark" title="Read">✓</span>' : ''}</div>
-           <div class="gt">${esc(b.title)}</div><div class="ga">${esc(b.authors)}</div></a>`).join('')}</div>`
-      : `<div class="empty"><div class="big">📭</div><p>No books here yet.</p>
+    const mine = ++run;
+    if (observer) observer.disconnect();
+    const qs = (offset) => new URLSearchParams({
+      owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read, limit: PAGE, offset,
+    });
+    const first = await apiList(`/api/books?${qs(0)}`);
+    if (mine !== run) return;
+    $('#libcount').textContent = counter(first.total);
+    if (!first.items.length) {
+      $('#grid').innerHTML = `<div class="empty"><div class="big">📭</div><p>No books here yet.</p>
            <p><a class="btn primary" href="#/scan">Scan a barcode</a></p></div>`;
+      return;
+    }
+    $('#grid').innerHTML = `<div class="grid" id="gridItems">${first.items.map(bookCell).join('')}</div><div id="more" style="height:1px"></div>`;
+    let loaded = first.items.length;
+    let busy = false;
+    observer = new IntersectionObserver(async (entries) => {
+      if (busy || !entries.some((e) => e.isIntersecting) || loaded >= first.total) return;
+      busy = true;
+      try {
+        const page = await apiList(`/api/books?${qs(loaded)}`);
+        if (mine !== run) return;
+        $('#gridItems').insertAdjacentHTML('beforeend', page.items.map(bookCell).join(''));
+        loaded += page.items.length;
+        if (!page.items.length) loaded = first.total;   // the library shrank; stop asking
+      } catch { /* try again on the next scroll */ } finally { busy = false; }
+      if (loaded >= first.total) observer.disconnect();
+      else { observer.unobserve($('#more')); observer.observe($('#more')); }   // re-check in case the sentinel is still visible
+    }, { rootMargin: '600px' });
+    observer.observe($('#more'));
   };
   $('#ownerFilters').onclick = (e) => {
     const btn = e.target.closest('button');

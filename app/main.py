@@ -6,17 +6,17 @@ import asyncio
 import csv
 import io
 import os
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from fastapi import FastAPI, File, HTTPException, UploadFile  # noqa: E402
+from fastapi import FastAPI, File, HTTPException, Response, UploadFile  # noqa: E402
 from fastapi.responses import FileResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
-from pydantic import BaseModel, field_validator  # noqa: E402
+from pydantic import BaseModel, Field, field_validator  # noqa: E402
 
 from . import db, lookup  # noqa: E402
 
@@ -48,7 +48,7 @@ class BookIn(BaseModel):
     tags: list[str] | None = None
     notes: str | None = None
     cover_url: str | None = None
-    copies: int | None = None
+    copies: int | None = Field(None, ge=1, le=1000)
     read_at: str | None = None   # YYYY-MM-DD, or "" for unread
 
     @field_validator("read_at")
@@ -57,9 +57,12 @@ class BookIn(BaseModel):
         v = (v or "").strip() if v is not None else None
         if v:
             try:
-                date.fromisoformat(v)
+                day = date.fromisoformat(v)
             except ValueError as e:
                 raise ValueError("read_at must be a date like 2026-11-15") from e
+            # One day of slack: the phone may be a timezone ahead of this machine.
+            if day > date.today() + timedelta(days=1):
+                raise ValueError("read_at can't be in the future")
         return v
 
 
@@ -100,9 +103,11 @@ def search(q: str = "", limit: int = 25):
 
 
 @app.get("/api/books")
-def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
+def list_books(response: Response, owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
                limit: int = 500, offset: int = 0, missing_isbn: bool = False, read: str = ""):
-    return db.list_books(owner, tag, location, sort, min(limit, 2000), offset, missing_isbn, read)
+    """One page of books. The real number of matches (not just this page) is in X-Total-Count."""
+    response.headers["X-Total-Count"] = str(db.count_books(owner, tag, location, missing_isbn, read))
+    return db.list_books(owner, tag, location, sort, max(1, min(limit, 2000)), max(0, offset), missing_isbn, read)
 
 
 @app.post("/api/books", status_code=201)
@@ -110,14 +115,20 @@ async def create_book(book: BookIn):
     data = book.model_dump(exclude_none=True)
     if not data.get("title"):
         raise HTTPException(422, "Title is required")
-    return db.create_book(await _with_cover(data))
+    try:
+        return db.create_book(await _with_cover(data))
+    except db.IsbnError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.post("/api/books/bulk", status_code=201)
 async def create_books(books: list[BookIn]):
     items = [b.model_dump(exclude_none=True) for b in books if b.title]
     items = await asyncio.gather(*(_with_cover(d) for d in items))
-    return [db.create_book(d) for d in items]
+    try:
+        return [db.create_book(d) for d in items]
+    except db.IsbnError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.get("/api/books/{book_id}")
@@ -136,7 +147,10 @@ async def update_book(book_id: int, book: BookIn):
     data = book.model_dump(exclude_unset=True)
     if "title" in data and not (data["title"] or "").strip():
         raise HTTPException(422, "Title is required")
-    return db.update_book(book_id, await _with_cover(data, existing))
+    try:
+        return db.update_book(book_id, await _with_cover(data, existing))
+    except db.IsbnError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @app.delete("/api/books/{book_id}")
@@ -221,6 +235,18 @@ async def lookup_books(q: str):
 
 # ---------- export ----------
 
+CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", chr(9), chr(13))
+
+
+def _csv_cell(value):
+    """Stop spreadsheets from running a cell as a formula (CSV injection)."""
+    if value is None:
+        return ""
+    if isinstance(value, str) and value[:1] in CSV_FORMULA_PREFIXES:
+        return "'" + value
+    return value
+
+
 @app.get("/api/export.csv")
 def export_csv():
     books = db.list_books(sort="title", limit=1_000_000)
@@ -229,7 +255,7 @@ def export_csv():
     w = csv.writer(buf)
     w.writerow(cols)
     for b in books:
-        w.writerow([",".join(b[c]) if c == "tags" else (b[c] if b[c] is not None else "") for c in cols])
+        w.writerow([_csv_cell(",".join(b[c]) if c == "tags" else b[c]) for c in cols])
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
                              headers={"Content-Disposition": "attachment; filename=bookshelf.csv"})
 

@@ -132,6 +132,60 @@ def normalize_isbns(isbn13: str | None, isbn10: str | None) -> tuple[str, str]:
     return i13, i10
 
 
+class IsbnError(ValueError):
+    """An ISBN the user typed has a bad length or checksum."""
+
+
+def _same_book(i13: str, i10: str) -> bool:
+    return bool(i13 and i10) and i10[:9].isdigit() and isbn10_to_13(i10) == i13
+
+
+def resolve_isbns(new13: str | None, new10: str | None,
+                  old13: str | None = None, old10: str | None = None) -> tuple[str, str, str]:
+    """Settle the ISBN-13 / ISBN-10 pair for a create or an update -> (isbn13, isbn10, warning).
+
+    The two fields are kept separate. When only one of them changes, the other is re-derived from it
+    (or cleared when it was cleared). When the user changes both and they don't belong to the same
+    book, both are kept and a warning is returned. Changed values must pass the checksum; values that
+    did not change are left alone so old records stay editable.
+    """
+    creating = old13 is None and old10 is None
+    c13, c10 = clean_isbn(new13), clean_isbn(new10)
+    # Either kind is accepted in either field.
+    if len(c13) == 10 and (not c10 or len(c10) == 13):
+        c13, c10 = c10, c13
+    elif len(c10) == 13 and not c13:
+        c13, c10 = c10, ""
+    o13, o10 = clean_isbn(old13), clean_isbn(old10)
+    junk13 = bool((new13 or "").strip()) and not c13   # something typed, but no digits in it
+    junk10 = bool((new10 or "").strip()) and not c10
+    changed13 = creating or c13 != o13 or junk13
+    changed10 = creating or c10 != o10 or junk10
+    if junk13:
+        raise IsbnError(f"ISBN-13 “{new13}” is not valid. It needs 13 digits with a correct check digit.")
+    if junk10:
+        raise IsbnError(f"ISBN-10 “{new10}” is not valid. It needs 10 characters with a correct check digit.")
+    if changed13 and c13 and not (len(c13) == 13 and valid_isbn(c13)):
+        raise IsbnError(f"ISBN-13 “{new13}” is not valid. It needs 13 digits with a correct check digit.")
+    if changed10 and c10 and not (len(c10) == 10 and valid_isbn(c10)):
+        raise IsbnError(f"ISBN-10 “{new10}” is not valid. It needs 10 characters with a correct check digit.")
+
+    warning = ""
+    if changed13 and changed10:
+        if c13 and c10:
+            if not _same_book(c13, c10):
+                warning = "The ISBN-13 and ISBN-10 don't belong to the same book. Both were kept; check them."
+        elif c13:
+            c10 = isbn13_to_10(c13)
+        elif c10:
+            c13 = isbn10_to_13(c10)
+    elif changed13:
+        c10 = isbn13_to_10(c13) if c13 else ""
+    elif changed10:
+        c13 = isbn10_to_13(c10) if c10 else ""
+    return c13, c10, warning
+
+
 # ---------- row <-> dict ----------
 
 def row_to_dict(row: sqlite3.Row) -> dict:
@@ -141,7 +195,7 @@ def row_to_dict(row: sqlite3.Row) -> dict:
     return d
 
 
-def _prepare(data: dict) -> dict:
+def _prepare(data: dict, existing: dict | None = None) -> dict:
     out = {k: data[k] for k in FIELDS if k in data}
     if "tags" in out:
         tags = out["tags"]
@@ -155,7 +209,15 @@ def _prepare(data: dict) -> dict:
                 clean.append(t)
         out["tags"] = ",".join(clean)
     if "isbn13" in out or "isbn10" in out:
-        out["isbn13"], out["isbn10"] = normalize_isbns(out.get("isbn13"), out.get("isbn10"))
+        old13 = old10 = None
+        if existing is not None:
+            old13, old10 = existing.get("isbn13", ""), existing.get("isbn10", "")
+        # A field the caller did not send keeps its stored value.
+        sent13 = out["isbn13"] if "isbn13" in out else (old13 or "")
+        sent10 = out["isbn10"] if "isbn10" in out else (old10 or "")
+        out["isbn13"], out["isbn10"], warning = resolve_isbns(sent13, sent10, old13, old10)
+        if warning:
+            out["_isbn_warning"] = warning
     for k, v in list(out.items()):
         if v is None and k not in ("page_count",):
             out[k] = ""
@@ -182,22 +244,34 @@ def _sync_fts(conn: sqlite3.Connection, book_id: int) -> None:
 
 # ---------- CRUD ----------
 
+def _with_warning(book: dict, fields: dict) -> dict:
+    if fields.get("_isbn_warning"):
+        book["isbn_warning"] = fields["_isbn_warning"]
+    return book
+
+
 def create_book(data: dict) -> dict:
     fields = _prepare(data)
     if not fields.get("title"):
         raise ValueError("title is required")
+    warning = {"_isbn_warning": fields.pop("_isbn_warning")} if "_isbn_warning" in fields else {}
     cols = ", ".join(fields)
     marks = ", ".join("?" for _ in fields)
     with connect() as conn:
         cur = conn.execute(f"INSERT INTO books ({cols}) VALUES ({marks})", list(fields.values()))
         book_id = cur.lastrowid
         _sync_fts(conn, book_id)
-        return row_to_dict(conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone())
+        row = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+        return _with_warning(row_to_dict(row), warning)
 
 
 def update_book(book_id: int, data: dict) -> dict | None:
-    fields = _prepare(data)
     with connect() as conn:
+        existing = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+        if not existing:
+            return None
+        fields = _prepare(data, dict(existing))
+        warning = {"_isbn_warning": fields.pop("_isbn_warning")} if "_isbn_warning" in fields else {}
         if fields:
             sets = ", ".join(f"{k} = ?" for k in fields)
             conn.execute(
@@ -206,7 +280,7 @@ def update_book(book_id: int, data: dict) -> dict | None:
             )
             _sync_fts(conn, book_id)
         row = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
-        return row_to_dict(row) if row else None
+        return _with_warning(row_to_dict(row), warning)
 
 
 def get_book(book_id: int) -> dict | None:
@@ -233,9 +307,7 @@ SORTS = {
 }
 
 
-def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
-               limit: int = 500, offset: int = 0, missing_isbn: bool = False,
-               read: str = "") -> list[dict]:
+def _filters(owner: str, tag: str, location: str, missing_isbn: bool, read: str) -> tuple[str, list]:
     where, args = [], []
     if read == "read":
         where.append("read_at != ''")
@@ -250,19 +322,27 @@ def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "
         where.append("location = ?")
         args.append(location)
     if tag:
-        where.append("(',' || tags || ',') LIKE ?")
-        args.append(f"%,{tag.lower()},%")
-    sql = "SELECT * FROM books"
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += f" ORDER BY {SORTS.get(sort, SORTS['recent'])} LIMIT ? OFFSET ?"
+        # instr, not LIKE: "_" and "%" in a tag must not act as wildcards.
+        where.append("instr(',' || tags || ',', ?) > 0")
+        args.append(f",{tag.lower()},")
+    return (" WHERE " + " AND ".join(where)) if where else "", args
+
+
+def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
+               limit: int = 500, offset: int = 0, missing_isbn: bool = False,
+               read: str = "") -> list[dict]:
+    clause, args = _filters(owner, tag, location, missing_isbn, read)
+    sql = f"SELECT * FROM books{clause} ORDER BY {SORTS.get(sort, SORTS['recent'])} LIMIT ? OFFSET ?"
     with connect() as conn:
         return [row_to_dict(r) for r in conn.execute(sql, [*args, limit, offset])]
 
 
-def count_books() -> int:
+def count_books(owner: str = "", tag: str = "", location: str = "", missing_isbn: bool = False,
+                read: str = "") -> int:
+    """Number of books matching the same filters as list_books (no filters = whole library)."""
+    clause, args = _filters(owner, tag, location, missing_isbn, read)
     with connect() as conn:
-        return conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        return conn.execute(f"SELECT COUNT(*) FROM books{clause}", args).fetchone()[0]
 
 
 def count_missing_isbn() -> int:
@@ -493,3 +573,31 @@ def facets() -> dict:
                 tag_counts[t] = tag_counts.get(t, 0) + 1
     tags = sorted(tag_counts, key=lambda t: (-tag_counts[t], t))
     return {"owners": owners, "locations": locations, "tags": tags}
+
+
+def rebuild_fts() -> int:
+    """Rebuild the search index from the books table. Returns the number of books indexed."""
+    with connect() as conn:
+        conn.execute("DELETE FROM books_fts")
+        ids = [r[0] for r in conn.execute("SELECT id FROM books")]
+        for book_id in ids:
+            _sync_fts(conn, book_id)
+    return len(ids)
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="python -m app.db", description="Database maintenance")
+    ap.add_argument("--rebuild-index", action="store_true", help="rebuild the search index from the books")
+    args = ap.parse_args(argv)
+    if args.rebuild_index:
+        init()
+        print(f"Search index rebuilt for {rebuild_fts()} books")
+        return 0
+    ap.print_help()
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

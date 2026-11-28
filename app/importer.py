@@ -137,6 +137,12 @@ async def import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
             print("  ! skipped a row with no title")
             stats["skipped"] += 1
             continue
+        try:
+            row["isbn13"], row["isbn10"], _ = db.resolve_isbns(row.get("isbn13"), row.get("isbn10"))
+        except db.IsbnError as e:
+            print(f"  ! ignoring invalid ISBN for {row['title']}: {e}")
+            row.pop("isbn13", None)
+            row.pop("isbn10", None)
         row.setdefault("owner", owner) if owner else None
         row.setdefault("location", location) if location else None
         label = f"{row['title']}" + (f" — {row['authors']}" if row.get("authors") else "")

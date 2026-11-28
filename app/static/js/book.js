@@ -1,7 +1,7 @@
 /* Book detail view. */
 import { api } from './api.js';
 import { chips, coverHTML } from './ui.js';
-import { $, esc, filePicker, ICON_CAMERA, shrink, toast, todayISO, view } from './util.js';
+import { $, esc, filePicker, ICON_CAMERA, localDate, shrink, toast, todayISO, view } from './util.js';
 
 // ---------- Book detail ----------
 
@@ -35,7 +35,7 @@ export async function renderBook(m) {
       ${fact('ISBN-13', b.isbn13)}
       ${fact('ISBN-10', b.isbn10)}
       ${fact('Copies', b.copies > 1 ? b.copies : '')}
-      ${fact('Added', (b.created_at || '').slice(0, 10))}
+      ${fact('Added', localDate(b.created_at))}
     </dl></div>
     <div class="card readcard">
       <div class="readrow">

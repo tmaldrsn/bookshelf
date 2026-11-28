@@ -98,12 +98,12 @@ except where a dependency is noted.
   and name the owner of the matching copy in the verdict. Owner note: "ISBN first, and
   then by title but at a much stricter level." The audit's queries (above) become
   regression tests. Where: `app/db.py:272-323`, `app/static/app.js:191-197`.
-  STATUS: Not built.
+  STATUS: Done (a901072).
 - **B03** (P1, S) **Library silently stops at 500 books.** The grid requests the default
   500 rows and the header counts what came back, so 2,000 books show as "500 books".
   Build: return the real total with each page (field or `X-Total-Count`), load more as
   you scroll, and show the true count. Where: `app/db.py:235`, `app/main.py:504-507`,
-  `app/static/app.js:256-259`. STATUS: Not built.
+  `app/static/app.js:256-259`. STATUS: Done (d71a639).
 - **B04** (P2, S) **A second copy of the same edition can't get its ISBN.** When two
   records are the same edition (one per owner), scanning after the first is updated shows
   only "You own this" for the first. `/api/isbn` returns the second as a candidate but the
@@ -111,7 +111,7 @@ except where a dependency is noted.
   barcode offers "Refresh its details", which updates the other record. Build: under an
   exact match, offer "Also attach to Spouse's copy?" for candidates; in targeted mode
   (`#/scan?book=ID`) always offer the target book. Where: `app/static/app.js:708-712,
-  758-770`. STATUS: Not built.
+  758-770`. STATUS: Done (a20cb79).
 - **B05** (P2, S) **Editing an ISBN keeps the old one.** Changing ISBN-13 keeps the
   previous ISBN-10, so the book still matches the old edition; clearing only ISBN-13
   regenerates it from the old ISBN-10, so an ISBN can't be removed; values like "123" are
@@ -122,7 +122,7 @@ except where a dependency is noted.
   create and update, and check as the user types. Owner note: "Maybe keep both ISBN-10
   and ISBN-13 in separate fields if they are separate." Where: `app/db.py:120-131,
   156-157`, `app/main.py` (create and update), `app/static/app.js` (form).
-  STATUS: Not built.
+  STATUS: Done (d71a639).
 - **B06** (P2, S) **A barcode refresh can overwrite good details with guesses.** When
   Google Books lacks a field, publisher comes from the first of an Open Library work's
   many publishers, year from the work's first publication, pages from the median of all
@@ -131,26 +131,26 @@ except where a dependency is noted.
   (`/isbn/{isbn}.json`), never from the work-level search. Before applying a scan to an
   existing record, show what will change (old → new) and let the user untick fields to
   keep. Where: `app/lookup.py:69-87, 151-172`, `app/main.py:585-613`.
-  STATUS: Not built.
+  STATUS: Done (a20cb79).
 - **B07** (P2, S) **Camera can stay on after leaving the scanner.** If the user leaves
   the Scan page while the camera is still starting, the stop handler is attached later
   for a page that's gone and the camera keeps running. Nothing pauses it when the app is
   backgrounded. Build: a start token checked after each `await` so a late start stops
   itself; stop on `visibilitychange` to hidden, restart on return. Found by reading the
-  code; confirm on a phone. Where: `app/static/app.js:546-618`. STATUS: Not built.
+  code; confirm on a phone. Where: `app/static/app.js:546-618`. STATUS: Done (a20cb79). Not yet confirmed on a real phone.
 - **B08** (P2, S) **Restore can lose recent changes.** The safety copy before restore is
   a plain file copy of a WAL database, then `-wal` and `-shm` are deleted, so changes not
   yet checkpointed are lost. No integrity check on backup or restore, and nothing stops
   a restore while the app runs. Build: take the safety copy with SQLite's backup API, run
   `PRAGMA integrity_check` on each snapshot before zipping and after restoring, and refuse
   to restore while the app's port is in use. Where: `app/backup.py:546-563`.
-  STATUS: Not built.
+  STATUS: Done (132cbc7).
 - **B09** (P3, S) **Small validation gaps.** Copies accepts 0 or negative (−3 was saved);
   finished dates can be in the future (2999 was saved); the tag filter treats `_` and `%`
   as wildcards (`to_read` matches `toxread`); the Added date is shown in UTC so evening
   additions show tomorrow; CSV export doesn't escape cells starting with `= + - @`.
   Also add a "rebuild search index" command. Where: `app/main.py:434-465, 626-636`,
-  `app/db.py:252`. STATUS: Not built.
+  `app/db.py:252`. STATUS: Done (d71a639).
 - **B10** (P3, S) **Add form: autofill mixes records and the duplicate check is weak.**
   Picking a second lookup result keeps fields from the first and merges tags. Title-search
   autofill fills ISBN, publisher and year that may belong to another edition. The
@@ -159,7 +159,7 @@ except where a dependency is noted.
   before filling; mark edition fields filled from a title search as "from search, may be
   another edition"; add an endpoint around `find_existing()` and use it for the warning
   ("you own a different edition"). Where: `app/static/app.js:446-462, 496, 505-511`,
-  `app/db.py:336-370`. STATUS: Not built.
+  `app/db.py:336-370`. STATUS: Done (1da6f15).
 - **B11** (P2, S) **Error states and small front-end bugs.** Clearing the search then
   typing fast lets the slower home view overwrite new results; a failed request on
   Library or Edit leaves a blank screen; offline shows the raw "Failed to fetch"; with no
@@ -168,7 +168,7 @@ except where a dependency is noted.
   Build: one shared error and offline message style, stale-response guards, friendly
   camera errors (`NotFoundError`, `NotAllowedError`, insecure context), and Back that
   falls back to `#/library`. Where: `app/static/app.js:183-188, 209-225, 256-265, 296,
-  518-520, 719-722`. STATUS: Not built.
+  518-520, 719-722`. STATUS: Done (57a7d28).
 
 ### B. Store speed and offline
 
@@ -326,7 +326,7 @@ except where a dependency is noted.
 - **B56** (P3, S) **Lint and CI.** `ruff` configured in `pyproject.toml` with a dev
   dependency group; a GitHub Actions workflow running ruff and pytest on push; a
   Playwright smoke test (search, add, edit, typed-ISBN scan) using the preinstalled
-  browser. STATUS: Not built.
+  browser. STATUS: Done (96c9c2e).
 - **B57** (P2, S) **See that backups are working.** Show "Last backup 2 days ago" in the
   app (home screen or a small status page) and warn after 3 days; record a failed backup
   so the app can say so. Merge the README's two Backup sections into one. Where:
@@ -353,7 +353,7 @@ except where a dependency is noted.
   scanner, forms and views. Split into native ES modules (for example `api.js`,
   `router.js`, `scanner.js`, one file per view) loaded with `<script type="module">`, no
   build step, no behavior change. Update the service worker's precache list. Do this in
-  phase 0 so later front-end items land in the new layout. STATUS: Not built.
+  phase 0 so later front-end items land in the new layout. STATUS: Done (a2c7f3c).
 
 ## Maybe (not scheduled)
 

@@ -34,7 +34,8 @@ from . import db, lookup
 ALIASES = {
     "author": "authors", "isbn": "isbn13", "year": "published_year", "pages": "page_count",
     "isbn-13": "isbn13", "isbn_13": "isbn13", "book_#": "series_number", "shelf": "location",
-    "edition_details": "edition", "tag": "tags", "genre": "tags", "publisher_name": "publisher", "edition_notes": "edition",
+    "edition_details": "edition", "tag": "tags", "genre": "tags", "publisher_name": "publisher",
+    "edition_notes": "edition",
 }
 TEXT_FIELDS = [f for f in db.FIELDS if f not in ("page_count", "tags", "copies", "cover_file")]
 

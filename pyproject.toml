@@ -32,3 +32,12 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["e2e: browser smoke tests (Playwright)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+extend-exclude = ["app/static/vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+per-file-ignores = { "app/main.py" = ["B008"] }  # FastAPI File(...) defaults

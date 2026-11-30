@@ -80,3 +80,14 @@ def test_security_headers_and_no_inline_script(client):
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert "<script>" not in html and " onclick=" not in html
     assert "onerror=" not in (STATIC / "js" / "ui.js").read_text(encoding="utf-8")
+
+
+def test_docs_and_config_do_not_contradict_each_other():
+    root = STATIC.parent.parent
+    env = (root / ".env.example").read_text(encoding="utf-8")
+    assert "BOOKSHELF_HOST=127.0.0.1" in env and "Use 0.0.0.0" not in env
+    assert "Add your description here" not in (root / "pyproject.toml").read_text(encoding="utf-8")
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "app/backup.py" in readme and "## API and data model" in readme
+    assert readme.count("\n## Backup") == 1   # one Backups section, not two
+    assert "zxing" in (STATIC / "vendor" / "VENDOR.md").read_text(encoding="utf-8").lower()

@@ -1,7 +1,7 @@
 [project]
 name = "bookshelf"
 version = "0.1.0"
-description = "Add your description here"
+description = "A phone-friendly home library: search, scan and track the books a household owns."
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.163.0",

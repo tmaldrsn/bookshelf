@@ -94,12 +94,35 @@ the page's title. Long-press the home-screen icon for the Scan and Search shortc
 | `BOOKSHELF_DATA_DIR` | Where the database and covers live (default `./data`) |
 | `GOOGLE_BOOKS_API_KEY` | Optional; Google Books throttles anonymous use, Open Library is the fallback |
 
+## API and data model
+
+The phone UI is a thin client of a small JSON API (browse the full, typed description at `/docs` while the app runs).
+Every error has one shape, `{"detail": "...", "code": "not_found"}`.
+
+| Area | Endpoints |
+|---|---|
+| Books | `GET/POST /api/books`, `GET/PUT/DELETE /api/books/{id}`, `POST /api/books/{id}/cover`; list filters: `owner, tag, q, format, read, signed, condition, min_pages, ...`; total in `X-Total-Count` |
+| Search and scan | `GET /api/search?q=`, `GET /api/isbn/{isbn}`, `POST /api/books/{id}/apply-isbn[/preview]`, `GET /api/owns?q=` (plain text) |
+| Lookups | `GET /api/lookup?q=`, `GET /api/duplicates` |
+| Wishlist | `/api/wishes`, `POST /api/wishes/{id}/buy`, `GET /api/wishes/share.txt` |
+| Lending | `POST /api/books/{id}/lend`, `POST /api/loans/{id}/return`, `GET /api/loans` |
+| Series, stats | `GET/PUT /api/series`, `GET /api/stats`, `GET /api/year/{year}`, `PUT /api/goal`, `GET /api/random` |
+| Suggestions | `GET /api/releases`, `POST /api/releases/{id}/wish`, `POST /api/releases/{id}/dismiss` |
+| Operations | `GET /api/health`, `GET /api/backup-status`, `GET /api/export.csv`, `GET /api/snapshot` |
+
+Storage is one SQLite file in WAL mode. Tables: `books` (one row per title you own, with `price`, `condition`, `signed`
+and the sort keys), `books_fts` (the search index), `wishes`, `loans`, `releases`, `series_info`, `settings` (the yearly
+goal) and `lookup_cache` (online lookups by ISBN). Wishes are deliberately **not** books: they never count as owned.
+Schema changes only add tables and columns when they are missing; nothing is dropped or renamed.
+
 ## Layout
 
-- `app/main.py`: FastAPI routes
-- `app/db.py`: SQLite + FTS5 search, ISBN helpers, scan matching
-- `app/lookup.py`: Google Books / Open Library lookup, cover caching
+- `app/main.py`: FastAPI routes, security headers, error shape
+- `app/db.py`: SQLite + FTS5 search, ISBN helpers, scan matching, sort keys, wishlist, loans, stats
+- `app/lookup.py`: Google Books / Open Library lookup (cached by ISBN), safe cover downloads
 - `app/importer.py`: bulk import CLI
+- `app/backup.py`: backup, restore and the "last backup" status the app shows
+- `app/releases.py`: weekly check for new books by authors you own
 - `app/static/`: the phone UI (vanilla JS, no build step, installable PWA); `vendor/zxing.min.js` is the barcode fallback for browsers without a built-in detector (iPhone Safari)
 - `scripts/`: Windows autostart and Tailscale helpers
 

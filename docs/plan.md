@@ -258,48 +258,48 @@ except where a dependency is noted.
   (title, author, format wanted) ready to paste into a text message; no link to the app.
   That part comes from the owner's note on B47. New table per owner rule 8; wishes must
   not count as owned anywhere (search, stats, export). Where: new table in `app/db.py`,
-  routes in `app/main.py`, `app/static/app.js`. STATUS: Not built.
+  routes in `app/main.py`, `app/static/app.js`. STATUS: Done (ba74291).
 - **B31** (P2, M) **Batch scan mode.** For shelving sessions: the camera stays open, each
   scan goes into a queue with a default owner, and the user reviews and saves the queue
   at the end (apply to an existing record, add as new, or skip). Where:
-  `app/static/app.js:668-829`. STATUS: Not built.
+  `app/static/app.js:668-829`. STATUS: Done (d29bbe7).
 - **B32** (P3, M) **Series and author pages.** Tapping an author or series shows
   everything owned by them. A series page shows "You own 3 of 7" with missing numbers
   where the total is known (by hand, or from Open Library when available), and a scan of a
   book in a series says "you own #1–#3, this is #4". Uses B18's author parsing.
-  STATUS: Not built.
+  STATUS: Partly built (24a8ec4). Series totals are entered by hand; fetching them from Open Library is not built.
 - **B33** (P3, S) **"What should I read next?"** A Surprise me button on Library that
   picks an unread book you own, filtered by tag, owner, length or format.
-  STATUS: Not built.
+  STATUS: Done (24a8ec4).
 - **B34** (P3, M) **Lending tracker.** Mark a book lent to a named person with a date,
   show lent books on the home screen and on the book page, mark returned, and flag loans
-  older than a set number of weeks. New table per owner rule 8. STATUS: Not built.
+  older than a set number of weeks. New table per owner rule 8. STATUS: Done (c0d1cf8).
 - **B35** (P3, M) **Stats and a yearly goal.** Books by owner, format, decade, author and
   tag; books and pages read per year (from `read_at`); a yearly reading goal with progress
-  on the home screen. STATUS: Not built.
+  on the home screen. STATUS: Done (54695d2).
 - **B36** (P3, M) **Year in review.** A page summarising a year: books read and added
   (bought, once B43 exists), top authors, longest book, pace. Build after B35 and B43.
-  STATUS: Not built.
+  STATUS: Done (577a9af).
 - **B40** (P3, S) **Scanner upgrades.** Torch and zoom where the camera supports them; a
   short sound on success (iPhones ignore vibration); a hint when a non-book barcode is
   seen (today nothing happens); decode photos with `BarcodeDetector` first where
-  available. Where: `app/static/app.js:559-666`. STATUS: Not built.
+  available. Where: `app/static/app.js:559-666`. STATUS: Done (7408a5f). Torch and zoom depend on the camera; iPhone Safari offers neither. Not yet tried on a real phone.
 - **B41** (P3, S) **Home-screen shortcuts and sharing into the app.** Manifest
   `shortcuts` for Scan and Search; a `share_target` so sharing a bookstore page opens a
   search for its title; add `id`, `scope` and a maskable icon to the manifest. Where:
-  `app/static/manifest.webmanifest`, `app/main.py`. STATUS: Not built.
+  `app/static/manifest.webmanifest`, `app/main.py`. STATUS: Done (2bd1ea4). Share target and shortcuts need the app installed to the home screen on Android; not yet tried on a phone.
 - **B42** (P3, S) **"Do we own it?" for Siri Shortcuts.** `GET /api/owns?q=` (title or
   ISBN) returning a one-line plain-text answer using B01's verdict rules, plus a short
-  README section on building the Shortcut. STATUS: Not built.
+  README section on building the Shortcut. STATUS: Done (2bd1ea4). Shortcut steps are in the README; not yet built on a real iPhone.
 - **B43** (P3, M) **Purchase and condition details.** Price, date and where bought, plus
   condition, signed and first printing as real fields that can be filtered on, instead of
   free text in edition notes. Shown on the book page and form, included in CSV export and
-  import. New columns per owner rule 8. STATUS: Not built.
+  import. New columns per owner rule 8. STATUS: Done (10a9292).
 - **B48** (P3, L) **New releases by authors you own.** A weekly check of Open Library
   (and optionally Hardcover, only if it needs no required key) for new titles by authors
   with several books in the library, shown as suggestions that can be added to the
   wishlist (B29) or dismissed. Runs inside the app process when it is up; no extra
-  service. STATUS: Not built.
+  service. STATUS: Done (f2d8a66). Open Library only; the optional Hardcover source was not added.
 
 ### E. Backend and data
 

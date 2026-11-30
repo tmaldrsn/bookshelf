@@ -16,10 +16,12 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
-from pydantic import BaseModel, Field, field_validator  # noqa: E402
+from pydantic import BaseModel, ConfigDict, Field, field_validator  # noqa: E402
+from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
 
 from . import db, lookup  # noqa: E402
 from . import releases as releases_mod  # noqa: E402
@@ -30,6 +32,46 @@ FORMATS = ["Hardcover", "Paperback", "Mass market", "Box set", "Ebook", "Audiobo
 MAX_UPLOAD = 25 * 1024 * 1024
 
 db.init()
+class ErrorOut(BaseModel):
+    """Every error from the API has this one shape."""
+    detail: str
+    code: str
+
+
+class BookOut(BaseModel):
+    """A book as the API returns it. Extra keys (isbn_warning, loan) pass through."""
+    model_config = ConfigDict(extra="allow")
+
+    id: int
+    title: str
+    subtitle: str = ""
+    authors: str = ""
+    isbn13: str = ""
+    isbn10: str = ""
+    publisher: str = ""
+    published_year: str = ""
+    series: str = ""
+    series_number: str = ""
+    edition: str = ""
+    format: str = ""
+    page_count: int | None = None
+    description: str = ""
+    owner: str = ""
+    location: str = ""
+    tags: list[str] = []
+    notes: str = ""
+    cover_url: str = ""
+    cover: str = ""
+    copies: int = 1
+    read_at: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
+ERROR_RESPONSES = {404: {"model": ErrorOut}, 422: {"model": ErrorOut}}
+CODES = {400: "bad_request", 404: "not_found", 409: "conflict", 413: "too_large", 422: "invalid"}
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     task = asyncio.create_task(releases_mod.run_forever()) if releases_mod.enabled() else None
@@ -40,7 +82,24 @@ async def lifespan(_app: FastAPI):
             task.cancel()
 
 
-app = FastAPI(title="Bookshelf", lifespan=lifespan)
+app = FastAPI(title="Bookshelf", lifespan=lifespan, responses=ERROR_RESPONSES)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(_request: Request, exc: StarletteHTTPException):
+    """One error shape for the whole API: {"detail": "...", "code": "not_found"}."""
+    detail = exc.detail if isinstance(exc.detail, str) else "Request failed"
+    return JSONResponse({"detail": detail, "code": CODES.get(exc.status_code, "error")}, exc.status_code,
+                        headers=getattr(exc, "headers", None))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError):
+    """Turn pydantic's list of problems into one sentence a person can read."""
+    first = exc.errors()[0] if exc.errors() else {}
+    field = ".".join(str(x) for x in first.get("loc", ()) if x not in ("body", "query", "path"))
+    message = str(first.get("msg", "Invalid request")).removeprefix("Value error, ")
+    return JSONResponse({"detail": f"{field}: {message}" if field else message, "code": "invalid"}, 422)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
@@ -341,7 +400,7 @@ def duplicates(title: str = "", authors: str = "", isbn13: str = "", isbn10: str
     return db.duplicates(title, authors, isbn13, isbn10)
 
 
-@app.get("/api/books")
+@app.get("/api/books", response_model=list[BookOut])
 def list_books(response: Response, owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
                limit: int = 500, offset: int = 0, missing_isbn: bool = False, read: str = "", q: str = "",
                format: str = "", no_cover: bool = False,  # noqa: A002 - query parameter name
@@ -365,7 +424,7 @@ def random_book(owner: str = "", tag: str = "", format: str = "",  # noqa: A002 
     return book
 
 
-@app.post("/api/books", status_code=201)
+@app.post("/api/books", status_code=201, response_model=BookOut)
 async def create_book(book: BookIn):
     data = book.model_dump(exclude_none=True)
     if not data.get("title"):
@@ -376,17 +435,7 @@ async def create_book(book: BookIn):
         raise HTTPException(422, str(e)) from e
 
 
-@app.post("/api/books/bulk", status_code=201)
-async def create_books(books: list[BookIn]):
-    items = [b.model_dump(exclude_none=True) for b in books if b.title]
-    items = await asyncio.gather(*(_with_cover(d) for d in items))
-    try:
-        return [db.create_book(d) for d in items]
-    except db.IsbnError as e:
-        raise HTTPException(422, str(e)) from e
-
-
-@app.get("/api/books/{book_id}")
+@app.get("/api/books/{book_id}", response_model=BookOut)
 def get_book(book_id: int):
     book = db.get_book(book_id)
     if not book:
@@ -433,7 +482,7 @@ def loans():
     return {"lent": db.lent_out(), "borrowers": db.borrowers(), "weeks": db.LOAN_WEEKS}
 
 
-@app.put("/api/books/{book_id}")
+@app.put("/api/books/{book_id}", response_model=BookOut)
 async def update_book(book_id: int, book: BookIn):
     existing = db.get_book(book_id)
     if not existing:
@@ -644,6 +693,11 @@ def manifest():
 @app.get("/sw.js")
 def service_worker():
     return FileResponse(STATIC / "sw.js", media_type="text/javascript")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(STATIC / "icon-192.png", media_type="image/png")
 
 
 @app.get("/{path:path}")

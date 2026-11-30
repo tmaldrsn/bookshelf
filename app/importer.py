@@ -38,7 +38,6 @@ ALIASES = {
     "edition_notes": "edition", "bought_from": "purchased_from", "store": "purchased_from",
     "date_purchased": "purchased_at", "purchase_date": "purchased_at", "first_edition": "first_printing",
 }
-TEXT_FIELDS = [f for f in db.FIELDS if f not in ("page_count", "tags", "copies", "cover_file")]
 
 
 def _dupes(row: dict) -> list[dict]:
@@ -130,15 +129,38 @@ async def _enrich(row: dict, full: bool = False) -> tuple[dict, str, str]:
     return fill, f"{'full details' if full else 'description/cover'} from title match ({meta['source']}), {conf}", conf
 
 
+def _same_book_in_file(row: dict, earlier: list[dict]) -> bool:
+    """Is this row a duplicate of a row already accepted from the same file? Same rule as db.duplicates():
+    same ISBN is the same edition; a different ISBN is another edition; with no ISBN, look-alikes count."""
+    i13, i10 = db.normalize_isbns(row.get("isbn13"), row.get("isbn10"))
+    main = " ".join(db._words(db._main_title(row["title"])))
+    surname = (db._words(row.get("authors", "")) or [""])[-1]
+    for e in earlier:
+        e13, e10 = db.normalize_isbns(e.get("isbn13"), e.get("isbn10"))
+        if (i13 or i10) and (e13 or e10):
+            if (i13 and i13 == e13) or (i10 and i10 == e10):
+                return True
+            continue
+        if " ".join(db._words(db._main_title(e["title"]))) != main:
+            continue
+        e_surname = (db._words(e.get("authors", "")) or [""])[-1]
+        if not surname or not e_surname or surname == e_surname:
+            return True
+    return False
+
+
+CONCURRENCY = 4   # online lookups in flight at once
+
+
 async def import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
                       owner: str = "", location: str = "", full: bool = False) -> dict:
+    """Import in file order. Online lookups run four at a time; inserts still happen one by one in file order, and a
+    dry run counts duplicates inside the file exactly as a real run would."""
     stats = {"added": 0, "skipped": 0, "enriched": 0, "unmatched": 0}
-    sem = asyncio.Semaphore(4)
 
+    # 1. Tidy every row (no network).
     for row in rows:
         if not row.get("title"):
-            print("  ! skipped a row with no title")
-            stats["skipped"] += 1
             continue
         try:
             row["isbn13"], row["isbn10"], _ = db.resolve_isbns(row.get("isbn13"), row.get("isbn10"))
@@ -146,20 +168,38 @@ async def import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
             print(f"  ! ignoring invalid ISBN for {row['title']}: {e}")
             row.pop("isbn13", None)
             row.pop("isbn10", None)
-        row.setdefault("owner", owner) if owner else None
-        row.setdefault("location", location) if location else None
-        label = f"{row['title']}" + (f" — {row['authors']}" if row.get("authors") else "")
+        if owner:
+            row.setdefault("owner", owner)
+        if location:
+            row.setdefault("location", location)
 
-        dupes = _dupes(row)
-        if dupes:
+    # 2. Look up details for the rows that need it, concurrently. Rows already in the library are not looked up.
+    results: dict[int, tuple[dict, str, str]] = {}
+    if enrich:
+        sem = asyncio.Semaphore(CONCURRENCY)
+
+        async def lookup_one(i: int, row: dict) -> None:
+            async with sem:
+                results[i] = await _enrich(row, full)
+
+        await asyncio.gather(*(lookup_one(i, r) for i, r in enumerate(rows) if r.get("title") and not _dupes(r)))
+
+    # 3. Decide and insert, in file order.
+    accepted: list[dict] = []
+    for i, row in enumerate(rows):
+        if not row.get("title"):
+            print("  ! skipped a row with no title")
+            stats["skipped"] += 1
+            continue
+        label = f"{row['title']}" + (f" — {row['authors']}" if row.get("authors") else "")
+        if _dupes(row) or _same_book_in_file(row, accepted):
             print(f"  = already have: {label}")
             stats["skipped"] += 1
             continue
 
         note = ""
-        if enrich:
-            async with sem:
-                fill, note, conf = await _enrich(row, full)
+        if i in results:
+            fill, note, conf = results[i]
             if full or conf != "none":
                 row["tags"] = [*row.get("tags", []), f"match:{conf}"]
             for k, v in fill.items():
@@ -170,13 +210,14 @@ async def import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
             else:
                 stats["unmatched"] += 1
             # Filling in an ISBN can reveal a duplicate we couldn't see before.
-            if row.get("isbn13") and _dupes(row):
+            if row.get("isbn13") and (_dupes(row) or _same_book_in_file(row, accepted)):
                 print(f"  = already have: {label}")
                 stats["skipped"] += 1
                 continue
 
         print(f"  + {label}" + (f"  [{note}]" if note else ""))
         stats["added"] += 1
+        accepted.append(row)
         if dry_run:
             continue
         if row.get("cover_url", "").startswith("http"):

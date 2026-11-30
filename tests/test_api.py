@@ -176,3 +176,23 @@ def test_share_target_redirects_to_a_search_for_the_title(client):
                    follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/#/?q=The%20Hobbit"
     assert client.get("/share", follow_redirects=False).headers["location"] == "/"
+
+
+def test_every_error_has_detail_and_code(client):
+    nf = client.get("/api/books/999")
+    assert nf.status_code == 404 and nf.json() == {"detail": "Book not found", "code": "not_found"}
+    bad = client.post("/api/books", json={"title": "X", "price": "cheap"})
+    assert bad.status_code == 422 and bad.json()["code"] == "invalid"
+    assert bad.json()["detail"] == "price: price must be a number like 12.99"   # a sentence, not a list
+    assert client.get("/api/nope").json()["code"] == "not_found"
+
+
+def test_bulk_endpoint_is_gone_and_favicon_is_a_real_image(client):
+    assert client.post("/api/books/bulk", json=[{"title": "X"}]).status_code in (404, 405, 422)
+    r = client.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+
+
+def test_openapi_documents_the_book_and_error_models(client):
+    spec = client.get("/openapi.json").json()
+    assert "BookOut" in spec["components"]["schemas"] and "ErrorOut" in spec["components"]["schemas"]

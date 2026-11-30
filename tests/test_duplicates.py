@@ -75,3 +75,36 @@ def test_duplicates_endpoint(client, add):
     r = client.get("/api/duplicates", params={"title": "Dune: Deluxe", "isbn13": "9780345339683"}).json()
     assert r["duplicates"] == [] and [b["title"] for b in r["other_editions"]] == ["Dune"]
     assert client.get("/api/duplicates").json() == {"duplicates": [], "other_editions": []}
+
+
+def test_dry_run_counts_duplicates_inside_the_file_like_a_real_run():
+    rows = lambda: [  # noqa: E731
+        {"title": "Dune", "authors": "Frank Herbert"},
+        {"title": "Dune: Deluxe Edition", "authors": "Frank Herbert"},                 # same book, no ISBNs
+        {"title": "Emma", "isbn13": "9780141439587"},
+        {"title": "Emma", "isbn13": "9780141439587"},                                  # same ISBN twice
+        {"title": "Emma", "isbn13": "9781853260278"},                                  # another edition: kept
+        {"title": "Dune", "authors": "Someone Else"},                                  # different author: kept
+    ]
+    dry = asyncio.run(importer.import_rows(rows(), enrich=False, dry_run=True))
+    real = asyncio.run(importer.import_rows(rows(), enrich=False, dry_run=False))
+    assert dry == real == {"added": 4, "skipped": 2, "enriched": 0, "unmatched": 0}
+    assert db.count_books() == 4
+
+
+def test_enrichment_runs_four_at_a_time_and_inserts_in_file_order(monkeypatch):
+    state = {"now": 0, "peak": 0}
+
+    async def fake_enrich(row, full=False):
+        state["now"] += 1
+        state["peak"] = max(state["peak"], state["now"])
+        await asyncio.sleep(0.05)
+        state["now"] -= 1
+        return {"description": f"about {row['title']}"}, "stub", "high"
+
+    monkeypatch.setattr(importer, "_enrich", fake_enrich)
+    rows = [{"title": f"Book {i:02d}"} for i in range(12)]
+    stats = asyncio.run(importer.import_rows(rows, enrich=True, dry_run=False))
+    assert stats["added"] == 12 and stats["enriched"] == 12
+    assert 2 <= state["peak"] <= 4                       # overlapped, but never more than four
+    assert [b["title"] for b in db.list_books(sort="recent")][::-1] == [f"Book {i:02d}" for i in range(12)]

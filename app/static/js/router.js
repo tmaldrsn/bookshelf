@@ -17,14 +17,26 @@ const routes = [
   [/^#\/book\/(\d+)$/, renderBook, 'library'],
 ];
 
+// Back should land where you were: the Library remembers its scroll position and how many books were loaded.
+history.scrollRestoration = 'manual';
+let viaPop = false;       // true when this navigation is Back/Forward rather than a tapped link
+let prevRoute = null;
+let libraryScroll = null;
+window.addEventListener('popstate', () => { viaPop = true; });
+
 export function route() {
   stopCamera();
+  if (prevRoute === 'library-list') libraryScroll = { y: window.scrollY, loaded: state.libLoaded || 0 };
   const [path, query] = (location.hash || '#/').split('?');
   const params = new URLSearchParams(query || '');
   for (const [re, fn, tab] of routes) {
     const m = path.match(re);
     if (m) {
       $$('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+      const isList = fn === renderLibrary;
+      state.restore = isList && viaPop && libraryScroll ? libraryScroll : null;
+      viaPop = false;
+      prevRoute = isList ? 'library-list' : tab;
       window.scrollTo(0, 0);
       fn(m, params);
       return;

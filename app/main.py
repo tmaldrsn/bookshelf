@@ -133,10 +133,13 @@ def duplicates(title: str = "", authors: str = "", isbn13: str = "", isbn10: str
 
 @app.get("/api/books")
 def list_books(response: Response, owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
-               limit: int = 500, offset: int = 0, missing_isbn: bool = False, read: str = ""):
+               limit: int = 500, offset: int = 0, missing_isbn: bool = False, read: str = "", q: str = "",
+               format: str = "", no_cover: bool = False):  # noqa: A002 - query parameter name
     """One page of books. The real number of matches (not just this page) is in X-Total-Count."""
-    response.headers["X-Total-Count"] = str(db.count_books(owner, tag, location, missing_isbn, read))
-    return db.list_books(owner, tag, location, sort, max(1, min(limit, 2000)), max(0, offset), missing_isbn, read)
+    response.headers["X-Total-Count"] = str(
+        db.count_books(owner, tag, location, missing_isbn, read, q, format, no_cover))
+    return db.list_books(owner, tag, location, sort, max(1, min(limit, 2000)), max(0, offset), missing_isbn, read,
+                         q, format, no_cover)
 
 
 @app.post("/api/books", status_code=201)

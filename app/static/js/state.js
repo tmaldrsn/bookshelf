@@ -4,7 +4,9 @@ import { api, freshness } from './api.js';
 export const CONFIG = { owners: [], formats: [], tags: [], locations: [], count: 0 };
 export const state = {
   q: '',                                   // last search query
-  lib: { owner: '', tag: '', sort: 'recent', missing: false, read: '' },
+  lib: {},                                 // Library filters, see DEFAULTS in library.js
+  restore: null,                           // scroll to restore when Back returns to the Library
+  libLoaded: 0,
   draft: null,                             // prefilled book for the Add form
   nav: 0,                                  // hash changes since load, so Back knows if it can go back
   scan: null,                              // last scan results, so going back keeps them

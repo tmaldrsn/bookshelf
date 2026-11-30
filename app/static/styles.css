@@ -261,3 +261,24 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 details summary { list-style: none; }
 details summary::before { content: '▸ '; }
 details[open] summary::before { content: '▾ '; }
+
+/* Library bar, filters sheet and views (B17, B19) */
+.libbar { margin-bottom: 10px; }
+.libbar input { min-width: 0; }
+.libbar .btn { min-height: 44px; }
+.badge:not(:empty) { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px;
+  background: var(--accent); color: var(--accent-text); font-size: .75rem; line-height: 18px; }
+#ownerFilters { flex-wrap: wrap; overflow: visible; }
+.sheet { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; background: rgba(0,0,0,.45); }
+.sheet.hidden { display: none; }
+.sheetbody { width: 100%; max-width: 760px; margin: 0 auto; max-height: 85vh; overflow: auto; background: var(--bg);
+  border-radius: 18px 18px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+.sheethead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.sheethead h2 { margin: 0; }
+.sf { display: block; margin-bottom: 12px; font-size: .85rem; color: var(--muted); }
+.sf select { display: block; width: 100%; margin-top: 4px; }
+.check { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.check input { width: 22px; height: 22px; }
+.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; }
+.shelf a { min-width: 0; }
+.shelf .cover { width: 100%; height: auto; aspect-ratio: 2 / 3; font-size: .55rem; }

@@ -372,3 +372,54 @@ def test_search_works_offline_from_the_saved_copy(browser, server, add):
     pg.fill("#q", "dune")
     sync_api.expect(pg.locator(".verdict.own")).to_be_visible()
     sync_api.expect(pg.locator(".offlinebar")).to_contain_text("Offline, library as of")
+
+
+def test_library_filters_live_in_the_hash_and_back_restores_them(browser, server, add):
+    add("Dune", authors="Frank Herbert", owner="Me")
+    b = add("Emma", authors="Jane Austen", owner="Spouse")
+    pg = open_page(browser, f"{server}/#/library")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(2)
+    pg.click("#ownerFilters button[data-owner='Spouse']")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(1)
+    assert "owner=Spouse" in pg.url
+    pg.click("#gridItems a")
+    sync_api.expect(pg.locator("h1")).to_contain_text("Emma")
+    assert f"/book/{b['id']}" in pg.url
+    pg.go_back()
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(1)
+    assert "owner=Spouse" in pg.url
+    assert pg.get_attribute("#ownerFilters button[data-owner='Spouse']", "aria-pressed") == "true"
+
+
+def test_library_back_restores_the_scroll_position(browser, server, add):
+    for i in range(130):
+        add(f"Book {i:03d}", authors="A Writer")
+    pg = open_page(browser, f"{server}/#/library?sort=title")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(100)
+    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(130)   # the second page loaded
+    pg.evaluate("window.scrollTo(0, document.body.scrollHeight - 1500)")
+    y = pg.evaluate("window.scrollY")
+    pg.evaluate("location.hash = document.querySelectorAll('#gridItems a')[129].getAttribute('href')")
+    sync_api.expect(pg.locator("h1")).to_contain_text("Book 129")
+    pg.go_back()
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(130)
+    pg.wait_for_function(f"Math.abs(window.scrollY - {y}) < 40")
+
+
+def test_filters_sheet_applies_format_and_view_toggle(browser, server, add):
+    add("Dune", format="Hardcover")
+    add("Emma", format="Paperback")
+    pg = open_page(browser, f"{server}/#/library")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(2)
+    pg.click("#openSheet")
+    pg.select_option("#format", "Hardcover")
+    pg.click("#closeSheet")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(1)
+    assert "format=Hardcover" in pg.url
+    pg.click("#viewBtn")   # grid -> list
+    sync_api.expect(pg.locator("#gridItems.list")).to_be_visible()
+    # Everything on the bar fits the 390 px screen: nothing scrolls sideways.
+    assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    for sel in ("#lq", "#openSheet", "#viewBtn"):
+        assert pg.locator(sel).bounding_box()["x"] + pg.locator(sel).bounding_box()["width"] <= 390

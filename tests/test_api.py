@@ -127,3 +127,19 @@ def test_snapshot_is_compact_and_has_no_location(client, add):
     rows = client.get("/api/snapshot").json()
     assert len(rows) == 1 and rows[0]["title"] == "Dune" and rows[0]["isbn13"] == "9780441013593"
     assert set(rows[0]) == {"id", "title", "subtitle", "authors", "isbn13", "isbn10", "owner", "read_at"}
+
+
+def test_library_text_format_and_cover_filters(client, add):
+    add("The Hobbit", authors="J.R.R. Tolkien", format="Paperback", cover_url="https://c/x.jpg")
+    add("Dune", authors="Frank Herbert", format="Hardcover")
+    add("Dune Messiah", authors="Frank Herbert", format="Hardcover", series="Dune")
+
+    def ask(**params):
+        r = client.get("/api/books", params=params)
+        return sorted(b["title"] for b in r.json()), r.headers["X-Total-Count"]
+
+    assert ask(q="herbert dune") == (["Dune", "Dune Messiah"], "2")
+    assert ask(q="tolk") == (["The Hobbit"], "1")
+    assert ask(format="Hardcover")[1] == "2"
+    assert ask(no_cover="true") == (["Dune", "Dune Messiah"], "2")
+    assert ask(q="50%_") == ([], "0")   # wildcard characters are literal

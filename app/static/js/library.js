@@ -1,76 +1,143 @@
-/* Library view. */
+/* Library view: filters live in the hash (so Back restores them), a Filters sheet keeps the row tidy on a phone,
+   and the books can be shown as a grid, a list or a shelf of small covers. */
 import { apiList } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
-import { coverHTML, errorHTML } from './ui.js';
-import { $, $$, esc, view } from './util.js';
+import { bookItem, coverHTML, errorHTML } from './ui.js';
+import { $, $$, debounce, esc, view } from './util.js';
 
-// ---------- Library ----------
+const DEFAULTS = { owner: '', tag: '', sort: 'recent', missing: false, read: '', q: '', format: '', nocover: false, view: 'grid' };
+const VIEWS = { grid: 'Grid', list: 'List', shelf: 'Shelf' };
+const PAGE = 100;
+
+/** The hash that reproduces these filters. Only what differs from the defaults is written. */
+export function libraryHash(s) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(s)) {
+    if (v === DEFAULTS[k] || v === '' || v === false) continue;
+    p.set(k, v === true ? '1' : v);
+  }
+  const qs = p.toString();
+  return `#/library${qs ? `?${qs}` : ''}`;
+}
+
+function readParams(params) {
+  const s = { ...DEFAULTS };
+  for (const k of Object.keys(DEFAULTS)) {
+    if (!params.has(k)) continue;
+    const v = params.get(k);
+    s[k] = typeof DEFAULTS[k] === 'boolean' ? v === '1' || v === 'true' : v;
+  }
+  if (!VIEWS[s.view]) s.view = 'grid';
+  return s;
+}
+
+const activeCount = (s) => ['tag', 'format', 'read'].filter((k) => s[k]).length + (s.missing ? 1 : 0) + (s.nocover ? 1 : 0)
+  + (s.sort !== 'recent' ? 1 : 0);
 
 export async function renderLibrary(_m, params) {
   await loadConfig();
+  // A link with filters in it wins; plain "#/library" (the tab) keeps what you were last looking at.
+  if (params && [...params.keys()].some((k) => k in DEFAULTS)) state.lib = readParams(params);
+  else state.lib = { ...DEFAULTS, ...state.lib };
   const s = state.lib;
-  if (params && params.get('missing')) s.missing = true;
-  const ownerList = CONFIG.owners;
+  const restore = state.restore;
+  state.restore = null;
+  history.replaceState(history.state, '', libraryHash(s));
+
+  const options = (list, current, all) => `<option value="">${all}</option>`
+    + list.map((v) => `<option ${v === current ? 'selected' : ''}>${esc(v)}</option>`).join('');
   view.innerHTML = `
-    <div class="topbar"><h1>Library</h1><span class="stats" id="libcount"></span></div>
-    <div class="filters" id="ownerFilters">
-      <button data-owner="" class="${s.owner ? '' : 'on'}">Everyone</button>
-      ${ownerList.map((o) => `<button data-owner="${esc(o)}" class="${s.owner === o ? 'on' : ''}">${esc(o)}</button>`).join('')}
-      ${CONFIG.missing_isbn || s.missing ? `<button data-missing="1" class="${s.missing ? 'on' : ''}">Needs ISBN (${CONFIG.missing_isbn})</button>` : ''}
-      <button data-read="read" class="${s.read === 'read' ? 'on' : ''}">Read</button>
-      <button data-read="unread" class="${s.read === 'unread' ? 'on' : ''}">Unread</button>
+    <div class="topbar"><h1>Library</h1><span class="stats" id="libcount" aria-live="polite"></span></div>
+    <div class="row libbar">
+      <input id="lq" type="search" placeholder="Filter this list" aria-label="Filter this list" autocomplete="off"
+             value="${esc(s.q)}">
+      <button class="btn" id="openSheet" aria-haspopup="dialog" style="flex:none">Filters<span class="badge" id="fcount"></span></button>
+      <button class="btn" id="viewBtn" style="flex:none" aria-label="Change view"></button>
     </div>
-    <div class="row" style="margin-bottom:14px">
-      <select id="tag" aria-label="Tag"><option value="">All tags</option>
-        ${CONFIG.tags.map((t) => `<option ${t === s.tag ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
-      <select id="sort" aria-label="Sort">
-        <option value="recent" ${s.sort === 'recent' ? 'selected' : ''}>Recently added</option>
-        <option value="title" ${s.sort === 'title' ? 'selected' : ''}>Title A–Z</option>
-        <option value="author" ${s.sort === 'author' ? 'selected' : ''}>Author A–Z</option>
-        <option value="series" ${s.sort === 'series' ? 'selected' : ''}>Series</option>
-        <option value="read" ${s.sort === 'read' ? 'selected' : ''}>Recently read</option>
-      </select>
+    <div class="filters" id="ownerFilters" role="group" aria-label="Owner">
+      <button data-owner="" aria-pressed="${!s.owner}" class="${s.owner ? '' : 'on'}">Everyone</button>
+      ${CONFIG.owners.map((o) => `<button data-owner="${esc(o)}" aria-pressed="${s.owner === o}" class="${s.owner === o ? 'on' : ''}">${esc(o)}</button>`).join('')}
     </div>
     <div id="grid"></div>
+    <div class="sheet hidden" id="sheet" role="dialog" aria-modal="true" aria-label="Filters">
+      <div class="sheetbody">
+        <div class="sheethead"><h2>Filters</h2><button class="btn" id="closeSheet">Done</button></div>
+        <label class="sf">Sort
+          <select id="sort">
+            <option value="recent">Recently added</option><option value="title">Title A–Z</option>
+            <option value="author">Author A–Z</option><option value="series">Series</option>
+            <option value="read">Recently read</option>
+          </select></label>
+        <label class="sf">Tag<select id="tag">${options(CONFIG.tags, s.tag, 'All tags')}</select></label>
+        <label class="sf">Format<select id="format">${options(CONFIG.formats, s.format, 'Any format')}</select></label>
+        <label class="sf">Read
+          <select id="read"><option value="">Any</option><option value="read">Read</option><option value="unread">Unread</option></select></label>
+        <label class="check"><input type="checkbox" id="missing"> Needs ISBN${CONFIG.missing_isbn ? ` (${CONFIG.missing_isbn})` : ''}</label>
+        <label class="check"><input type="checkbox" id="nocover"> Needs a cover</label>
+        <button class="btn block" id="resetFilters" style="margin-top:12px">Clear filters</button>
+      </div>
+    </div>
     <p class="small muted" style="margin-top:24px;text-align:center"><a href="/api/export.csv">Export CSV</a></p>`;
 
-  const PAGE = 100;
+  $('#sort').value = s.sort;
+  $('#read').value = s.read;
+  $('#missing').checked = s.missing;
+  $('#nocover').checked = s.nocover;
+
   const bookCell = (b) => `<a href="#/book/${b.id}"><div class="coverwrap">${coverHTML(b)}${b.read_at ? '<span class="readmark" title="Read">✓</span>' : ''}</div>
            <div class="gt">${esc(b.title)}</div><div class="ga">${esc(b.authors)}</div></a>`;
+  const shelfCell = (b) => `<a href="#/book/${b.id}" aria-label="${esc(b.title)}">${coverHTML(b)}</a>`;
+  const cellFor = () => (s.view === 'list' ? bookItem : s.view === 'shelf' ? shelfCell : bookCell);
+  const wrapClass = () => (s.view === 'list' ? 'list' : s.view === 'shelf' ? 'shelf' : 'grid');
   const counter = (n) => `${n} book${n === 1 ? '' : 's'}`;
+
   let run = 0;           // bumped on every reload so a slow older response is ignored
   let observer = null;
-  const load = async () => {
+  const sync = () => {
+    $('#viewBtn').textContent = VIEWS[s.view];
+    const n = activeCount(s);
+    $('#fcount').textContent = n ? String(n) : '';
+    $('#openSheet').setAttribute('aria-label', n ? `Filters, ${n} active` : 'Filters');
+    history.replaceState(history.state, '', libraryHash(s));
+  };
+
+  const load = async (restoreTo = null) => {
     const mine = ++run;
     if (observer) observer.disconnect();
-    const qs = (offset) => new URLSearchParams({
-      owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read, limit: PAGE, offset,
+    sync();
+    const qs = (offset, limit) => new URLSearchParams({
+      owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read, q: s.q, format: s.format,
+      no_cover: s.nocover, limit, offset,
     });
     let first;
-    try { first = await apiList(`/api/books?${qs(0)}`); } catch (e) {
+    try { first = await apiList(`/api/books?${qs(0, Math.max(PAGE, restoreTo?.loaded || 0))}`); } catch (e) {
       if (mine !== run) return;
       $('#grid').innerHTML = errorHTML(e);
-      $('#retry').onclick = load;
+      $('#retry').onclick = () => load();
       return;
     }
     if (mine !== run) return;
     $('#libcount').textContent = counter(first.total);
+    state.libLoaded = first.items.length;
     if (!first.items.length) {
-      $('#grid').innerHTML = `<div class="empty"><div class="big">📭</div><p>No books here yet.</p>
+      $('#grid').innerHTML = `<div class="empty"><p>${activeCount(s) || s.q || s.owner ? 'No books match these filters.' : 'No books here yet.'}</p>
            <p><a class="btn primary" href="#/scan">Scan a barcode</a></p></div>`;
       return;
     }
-    $('#grid').innerHTML = `<div class="grid" id="gridItems">${first.items.map(bookCell).join('')}</div><div id="more" style="height:1px"></div>`;
+    const cell = cellFor();
+    $('#grid').innerHTML = `<div class="${wrapClass()}" id="gridItems">${first.items.map(cell).join('')}</div><div id="more" style="height:1px"></div>`;
+    if (restoreTo) window.scrollTo(0, restoreTo.y);
     let loaded = first.items.length;
     let busy = false;
     observer = new IntersectionObserver(async (entries) => {
       if (busy || !entries.some((e) => e.isIntersecting) || loaded >= first.total) return;
       busy = true;
       try {
-        const page = await apiList(`/api/books?${qs(loaded)}`);
+        const page = await apiList(`/api/books?${qs(loaded, PAGE)}`);
         if (mine !== run) return;
-        $('#gridItems').insertAdjacentHTML('beforeend', page.items.map(bookCell).join(''));
+        $('#gridItems').insertAdjacentHTML('beforeend', page.items.map(cell).join(''));
         loaded += page.items.length;
+        state.libLoaded = loaded;
         if (!page.items.length) loaded = first.total;   // the library shrank; stop asking
       } catch { /* try again on the next scroll */ } finally { busy = false; }
       if (loaded >= first.total) observer.disconnect();
@@ -78,22 +145,45 @@ export async function renderLibrary(_m, params) {
     }, { rootMargin: '600px' });
     observer.observe($('#more'));
   };
+
   $('#ownerFilters').onclick = (e) => {
     const btn = e.target.closest('button');
     if (!btn) return;
-    if ('missing' in btn.dataset) {
-      s.missing = !s.missing;
-      btn.classList.toggle('on', s.missing);
-    } else if ('read' in btn.dataset) {
-      s.read = s.read === btn.dataset.read ? '' : btn.dataset.read;
-      $$('#ownerFilters button[data-read]').forEach((b) => b.classList.toggle('on', b.dataset.read === s.read));
-    } else {
-      s.owner = btn.dataset.owner;
-      $$('#ownerFilters button[data-owner]').forEach((b) => b.classList.toggle('on', b === btn));
-    }
+    s.owner = btn.dataset.owner;
+    $$('#ownerFilters button').forEach((b) => {
+      b.classList.toggle('on', b === btn);
+      b.setAttribute('aria-pressed', String(b === btn));
+    });
     load();
   };
-  $('#tag').onchange = (e) => { s.tag = e.target.value; load(); };
-  $('#sort').onchange = (e) => { s.sort = e.target.value; load(); };
-  load();
+  $('#lq').oninput = debounce((e) => { s.q = e.target.value.trim(); load(); }, 200);
+  const bind = (id, key, get = (el) => el.value) => { $(id).onchange = (e) => { s[key] = get(e.target); load(); }; };
+  bind('#sort', 'sort');
+  bind('#tag', 'tag');
+  bind('#format', 'format');
+  bind('#read', 'read');
+  bind('#missing', 'missing', (el) => el.checked);
+  bind('#nocover', 'nocover', (el) => el.checked);
+  $('#viewBtn').onclick = () => {
+    const order = Object.keys(VIEWS);
+    s.view = order[(order.indexOf(s.view) + 1) % order.length];
+    load();
+  };
+  const sheet = $('#sheet');
+  const setSheet = (open) => {
+    sheet.classList.toggle('hidden', !open);
+    $('#openSheet').setAttribute('aria-expanded', String(open));
+    if (open) $('#closeSheet').focus(); else $('#openSheet').focus();
+  };
+  $('#openSheet').onclick = () => setSheet(true);
+  $('#closeSheet').onclick = () => setSheet(false);
+  sheet.onclick = (e) => { if (e.target === sheet) setSheet(false); };
+  sheet.onkeydown = (e) => { if (e.key === 'Escape') setSheet(false); };
+  $('#resetFilters').onclick = () => {
+    Object.assign(s, { ...DEFAULTS, owner: s.owner, q: s.q, view: s.view });
+    $('#sort').value = 'recent'; $('#tag').value = ''; $('#format').value = ''; $('#read').value = '';
+    $('#missing').checked = false; $('#nocover').checked = false;
+    load();
+  };
+  load(restore);
 }

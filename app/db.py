@@ -368,8 +368,19 @@ SORTS = {
 }
 
 
-def _filters(owner: str, tag: str, location: str, missing_isbn: bool, read: str) -> tuple[str, list]:
+def _filters(owner: str, tag: str, location: str, missing_isbn: bool, read: str, q: str = "",
+             format: str = "", no_cover: bool = False) -> tuple[str, list]:  # noqa: A002 - mirrors the API name
     where, args = [], []
+    if q.strip():
+        # Every word must appear in the title, subtitle, authors or series (instr, so "_" and "%" are literal).
+        for word in _tokens(q):
+            where.append("instr(lower(title || ' ' || subtitle || ' ' || authors || ' ' || series), ?) > 0")
+            args.append(word)
+    if format:
+        where.append("format = ?")
+        args.append(format)
+    if no_cover:
+        where.append("cover_file = '' AND cover_url = ''")
     if read == "read":
         where.append("read_at != ''")
     elif read == "unread":
@@ -391,17 +402,17 @@ def _filters(owner: str, tag: str, location: str, missing_isbn: bool, read: str)
 
 def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
                limit: int = 500, offset: int = 0, missing_isbn: bool = False,
-               read: str = "") -> list[dict]:
-    clause, args = _filters(owner, tag, location, missing_isbn, read)
+               read: str = "", q: str = "", format: str = "", no_cover: bool = False) -> list[dict]:  # noqa: A002
+    clause, args = _filters(owner, tag, location, missing_isbn, read, q, format, no_cover)
     sql = f"SELECT * FROM books{clause} ORDER BY {SORTS.get(sort, SORTS['recent'])} LIMIT ? OFFSET ?"
     with connect() as conn:
         return [row_to_dict(r) for r in conn.execute(sql, [*args, limit, offset])]
 
 
 def count_books(owner: str = "", tag: str = "", location: str = "", missing_isbn: bool = False,
-                read: str = "") -> int:
+                read: str = "", q: str = "", format: str = "", no_cover: bool = False) -> int:  # noqa: A002
     """Number of books matching the same filters as list_books (no filters = whole library)."""
-    clause, args = _filters(owner, tag, location, missing_isbn, read)
+    clause, args = _filters(owner, tag, location, missing_isbn, read, q, format, no_cover)
     with connect() as conn:
         return conn.execute(f"SELECT COUNT(*) FROM books{clause}", args).fetchone()[0]
 

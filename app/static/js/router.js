@@ -38,11 +38,17 @@ export function route() {
         if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       });
       const isList = fn === renderLibrary;
+      const fromList = prevRoute === 'library-list';
       state.restore = isList && viaPop && libraryScroll ? libraryScroll : null;
       viaPop = false;
       prevRoute = isList ? 'library-list' : tab;
       window.scrollTo(0, 0);
-      fn(m, params);
+      const go = () => fn(m, params);
+      // Between the Library and a book the cover grows into place (skipped when motion is reduced).
+      const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches && document.startViewTransition;
+      if (motion && !isList && tab === 'library' && fromList) {
+        document.startViewTransition(async () => { await go(); });
+      } else go();
       return;
     }
   }

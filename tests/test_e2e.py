@@ -469,3 +469,22 @@ def test_search_box_polish_and_accessibility(browser, server, add):
     pg.goto(f"{server}/#/scan")
     sync_api.expect(pg.locator("#photoBtn")).to_be_visible()
     assert "📷" not in pg.inner_text("#photoBtn")
+
+
+def test_theme_toggle_owner_colours_and_dark_launch(browser, server, add):
+    add("Dune", owner="Me")
+    add("Emma", owner="Spouse")
+    pg = open_page(browser, f"{server}/#/library")
+    sync_api.expect(pg.locator("#themeBtn")).to_have_text("Theme: system")
+    bg = lambda: pg.evaluate("getComputedStyle(document.body).backgroundColor")  # noqa: E731
+    pg.click("#themeBtn")   # system -> light
+    assert pg.evaluate("document.documentElement.dataset.theme") == "light" and bg() == "rgb(247, 243, 238)"
+    pg.click("#themeBtn")   # light -> dark
+    assert pg.evaluate("document.documentElement.dataset.theme") == "dark" and bg() == "rgb(23, 19, 15)"
+    pg.reload()   # remembered, applied before first paint
+    assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
+    pg.goto(f"{server}/#/library?view=list")
+    sync_api.expect(pg.locator(".chip.owner").first).to_be_visible()
+    hues = set(pg.eval_on_selector_all(".chip.owner", "els => els.map(e => e.style.getPropertyValue('--oh'))"))
+    assert len(hues) == 2   # each owner has its own colour
+    assert pg.locator("meta[name=theme-color]").count() == 2

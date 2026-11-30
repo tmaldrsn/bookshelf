@@ -8,10 +8,17 @@ export function coverHTML(b, cls = 'cover') {
   return `<div class="${cls} placeholder">${esc(b.title)}</div>`;
 }
 
+/** A steady hue per owner name, so each person's books look alike everywhere. */
+export function ownerHue(name) {
+  let h = 0;
+  for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
 export function chips(b) {
   const out = [];
   if (b.read_at) out.push(`<span class="chip good">✓ Read ${esc(b.read_at)}</span>`);
-  if (b.owner) out.push(`<span class="chip owner">${esc(b.owner)}</span>`);
+  if (b.owner) out.push(`<span class="chip owner" style="--oh:${ownerHue(b.owner)}">${esc(b.owner)}</span>`);
   if (b.format) out.push(`<span class="chip">${esc(b.format)}</span>`);
   if (b.edition) out.push(`<span class="chip edition">${esc(b.edition.length > 40 ? b.edition.slice(0, 38) + '…' : b.edition)}</span>`);
   if (b.copies > 1) out.push(`<span class="chip">${b.copies} copies</span>`);

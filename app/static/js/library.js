@@ -3,7 +3,7 @@
 import { apiList } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
 import { bookItem, coverHTML, errorHTML } from './ui.js';
-import { $, $$, debounce, esc, view } from './util.js';
+import { $, $$, applyTheme, debounce, esc, store, view } from './util.js';
 
 const DEFAULTS = { owner: '', tag: '', sort: 'recent', missing: false, read: '', q: '', format: '', nocover: false, view: 'grid' };
 const VIEWS = { grid: 'Grid', list: 'List', shelf: 'Shelf' };
@@ -77,13 +77,29 @@ export async function renderLibrary(_m, params) {
         <button class="btn block" id="resetFilters" style="margin-top:12px">Clear filters</button>
       </div>
     </div>
-    <p class="small muted" style="margin-top:24px;text-align:center"><a href="/api/export.csv">Export CSV</a></p>`;
+    <p class="small muted" style="margin-top:24px;text-align:center"><a href="/api/export.csv">Export CSV</a> ·
+      <button class="themebtn" id="themeBtn"></button></p>`;
+  const themes = ['system', 'light', 'dark'];
+  const showTheme = () => { $('#themeBtn').textContent = `Theme: ${store('theme') || 'system'}`; };
+  $('#themeBtn').onclick = () => {
+    const next = themes[(themes.indexOf(store('theme') || 'system') + 1) % 3];
+    store('theme', next);
+    applyTheme(next);
+    showTheme();
+  };
+  showTheme();
 
   $('#sort').value = s.sort;
   $('#read').value = s.read;
   $('#missing').checked = s.missing;
   $('#nocover').checked = s.nocover;
 
+  // The tapped cover gets a name so the browser can animate it into the book page.
+  view.onclick = (e) => {
+    const img = e.target.closest('#gridItems a')?.querySelector('.cover');
+    $$('.cover[style*="view-transition-name"]').forEach((c) => { c.style.viewTransitionName = ''; });
+    if (img) img.style.viewTransitionName = 'cover';
+  };
   const bookCell = (b) => `<a href="#/book/${b.id}"><div class="coverwrap">${coverHTML(b)}${b.read_at ? '<span class="readmark" title="Read">✓</span>' : ''}</div>
            <div class="gt">${esc(b.title)}</div><div class="ga">${esc(b.authors)}</div></a>`;
   const shelfCell = (b) => `<a href="#/book/${b.id}" aria-label="${esc(b.title)}">${coverHTML(b)}</a>`;

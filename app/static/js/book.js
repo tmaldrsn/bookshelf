@@ -31,7 +31,7 @@ export async function renderBook(m) {
       </span>
     </div>
     <div class="detail-head">
-      ${coverHTML(b)}
+      <div class="covername">${coverHTML(b)}</div>
       <div>
         <h1>${esc(b.title)}</h1>
         ${b.subtitle ? `<p class="muted">${esc(b.subtitle)}</p>` : ''}

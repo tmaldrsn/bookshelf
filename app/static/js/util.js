@@ -7,6 +7,12 @@ export const view = $('#view');
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Light, Dark or System (the default). Applied through data-theme on <html>; index.html sets it before first paint. */
+export function applyTheme(mode) {
+  if (mode === 'light' || mode === 'dark') document.documentElement.dataset.theme = mode;
+  else delete document.documentElement.dataset.theme;
+}
+
 export function store(key, value) {
   try {
     if (value === undefined) return localStorage.getItem(key);

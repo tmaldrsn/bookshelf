@@ -12,7 +12,7 @@ export function renderSearch() {
     <div class="searchbox" role="search">
       <div class="field">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="q" type="search" placeholder="Do we own…? Title, author, ISBN" aria-label="Search your library" autocomplete="off"
+        <input id="q" type="search" placeholder="Title, author or ISBN" aria-label="Search your library" autocomplete="off"
                autocapitalize="off" spellcheck="false" enterkeyhint="search" value="${esc(state.q)}">
         <button class="clear ${state.q ? '' : 'hidden'}" id="clear" aria-label="Clear search">×</button>
         <a class="scanin" href="#/scan" aria-label="Scan a barcode">${ICON_BARCODE}</a>

@@ -48,3 +48,12 @@ def test_native_search_clear_button_is_hidden_and_motion_is_respected():
     css = (STATIC / "styles.css").read_text(encoding="utf-8")
     assert "::-webkit-search-cancel-button" in css
     assert "prefers-reduced-motion: reduce" in css
+
+
+def test_manifest_launches_dark_and_theme_color_follows_the_scheme():
+    import json
+
+    manifest = json.loads((STATIC / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["background_color"] == "#17130f"
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'media="(prefers-color-scheme: dark)"' in html and 'media="(prefers-color-scheme: light)"' in html

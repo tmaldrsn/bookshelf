@@ -21,6 +21,8 @@ export function chips(b) {
   if (b.owner) out.push(`<span class="chip owner" style="--oh:${ownerHue(b.owner)}">${esc(b.owner)}</span>`);
   if (b.format) out.push(`<span class="chip">${esc(b.format)}</span>`);
   if (b.edition) out.push(`<span class="chip edition">${esc(b.edition.length > 40 ? b.edition.slice(0, 38) + '…' : b.edition)}</span>`);
+  if (b.signed) out.push('<span class="chip edition">Signed</span>');
+  if (b.first_printing) out.push('<span class="chip edition">First printing</span>');
   if (b.copies > 1) out.push(`<span class="chip">${b.copies} copies</span>`);
   return out.join('');
 }

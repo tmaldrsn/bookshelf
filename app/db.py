@@ -19,7 +19,9 @@ FIELDS = [
     "title", "subtitle", "authors", "isbn13", "isbn10", "publisher", "published_year",
     "series", "series_number", "edition", "format", "page_count", "description",
     "owner", "location", "tags", "notes", "cover_url", "cover_file", "copies", "read_at",
+    "price", "purchased_at", "purchased_from", "condition", "signed", "first_printing",
 ]
+CONDITIONS = ["New", "Like new", "Very good", "Good", "Fair", "Poor"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS books (
@@ -45,6 +47,12 @@ CREATE TABLE IF NOT EXISTS books (
     cover_file     TEXT NOT NULL DEFAULT '',   -- cached file in data/covers
     copies         INTEGER NOT NULL DEFAULT 1,
     read_at        TEXT NOT NULL DEFAULT '',   -- YYYY-MM-DD finished reading; '' = unread
+    price          TEXT NOT NULL DEFAULT '',   -- what it cost, a number like 12.99
+    purchased_at   TEXT NOT NULL DEFAULT '',   -- YYYY-MM-DD
+    purchased_from TEXT NOT NULL DEFAULT '',
+    condition      TEXT NOT NULL DEFAULT '',
+    signed         INTEGER NOT NULL DEFAULT 0,
+    first_printing INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -77,6 +85,11 @@ def init() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(books)")}
         if "read_at" not in cols:
             conn.execute("ALTER TABLE books ADD COLUMN read_at TEXT NOT NULL DEFAULT ''")
+        for col, decl in (("price", "TEXT NOT NULL DEFAULT ''"), ("purchased_at", "TEXT NOT NULL DEFAULT ''"),
+                          ("purchased_from", "TEXT NOT NULL DEFAULT ''"), ("condition", "TEXT NOT NULL DEFAULT ''"),
+                          ("signed", "INTEGER NOT NULL DEFAULT 0"), ("first_printing", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE books ADD COLUMN {col} {decl}")
         for col in ("sort_title", "sort_author", "sort_series"):
             if col not in cols:
                 conn.execute(f"ALTER TABLE books ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
@@ -231,6 +244,13 @@ def _prepare(data: dict, existing: dict | None = None) -> dict:
         out["isbn13"], out["isbn10"], warning = resolve_isbns(sent13, sent10, old13, old10)
         if warning:
             out["_isbn_warning"] = warning
+    for flag in ("signed", "first_printing"):
+        if flag in out:
+            v = out[flag]
+            on = v.strip().lower() in ("1", "true", "yes", "y", "x") if isinstance(v, str) else bool(v)
+            out[flag] = 1 if on else 0
+    if out.get("price"):
+        out["price"] = _clean_price(out["price"])
     for k, v in list(out.items()):
         if v is None and k not in ("page_count",):
             out[k] = ""
@@ -282,6 +302,18 @@ def _write_sort_keys(conn: sqlite3.Connection, book_id: int) -> None:
         conn.execute("UPDATE books SET sort_title = ?, sort_author = ?, sort_series = ? WHERE id = ?",
                      (title_sort_key(r["title"]), author_sort_key(r["authors"]),
                       series_sort_key(r["series"], r["series_number"]), book_id))
+
+
+def _clean_price(value) -> str:
+    """"12,99", "$12.99" and 12.99 all become "12.99". Anything that is not a non-negative number raises ValueError."""
+    text = re.sub(r"[^\d.,-]", "", str(value)).replace(",", ".")
+    try:
+        amount = float(text)
+    except ValueError:
+        raise ValueError("price must be a number like 12.99") from None
+    if amount < 0:
+        raise ValueError("price can't be negative")
+    return f"{amount:.2f}"
 
 
 def _sync_fts(conn: sqlite3.Connection, book_id: int) -> None:
@@ -369,8 +401,16 @@ SORTS = {
 
 
 def _filters(owner: str, tag: str, location: str, missing_isbn: bool, read: str, q: str = "",
-             format: str = "", no_cover: bool = False) -> tuple[str, list]:  # noqa: A002 - mirrors the API name
+             format: str = "", no_cover: bool = False, signed: bool = False, first_printing: bool = False,
+             condition: str = "") -> tuple[str, list]:  # noqa: A002 - mirrors the API name
     where, args = [], []
+    if signed:
+        where.append("signed = 1")
+    if first_printing:
+        where.append("first_printing = 1")
+    if condition:
+        where.append("condition = ?")
+        args.append(condition)
     if q.strip():
         # Every word must appear in the title, subtitle, authors or series (instr, so "_" and "%" are literal).
         for word in _tokens(q):
@@ -402,17 +442,21 @@ def _filters(owner: str, tag: str, location: str, missing_isbn: bool, read: str,
 
 def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
                limit: int = 500, offset: int = 0, missing_isbn: bool = False,
-               read: str = "", q: str = "", format: str = "", no_cover: bool = False) -> list[dict]:  # noqa: A002
-    clause, args = _filters(owner, tag, location, missing_isbn, read, q, format, no_cover)
+               read: str = "", q: str = "", format: str = "", no_cover: bool = False,  # noqa: A002
+               signed: bool = False, first_printing: bool = False, condition: str = "") -> list[dict]:
+    clause, args = _filters(owner, tag, location, missing_isbn, read, q, format, no_cover, signed, first_printing,
+                            condition)
     sql = f"SELECT * FROM books{clause} ORDER BY {SORTS.get(sort, SORTS['recent'])} LIMIT ? OFFSET ?"
     with connect() as conn:
         return [row_to_dict(r) for r in conn.execute(sql, [*args, limit, offset])]
 
 
 def count_books(owner: str = "", tag: str = "", location: str = "", missing_isbn: bool = False,
-                read: str = "", q: str = "", format: str = "", no_cover: bool = False) -> int:  # noqa: A002
+                read: str = "", q: str = "", format: str = "", no_cover: bool = False,  # noqa: A002
+                signed: bool = False, first_printing: bool = False, condition: str = "") -> int:
     """Number of books matching the same filters as list_books (no filters = whole library)."""
-    clause, args = _filters(owner, tag, location, missing_isbn, read, q, format, no_cover)
+    clause, args = _filters(owner, tag, location, missing_isbn, read, q, format, no_cover, signed, first_printing,
+                            condition)
     with connect() as conn:
         return conn.execute(f"SELECT COUNT(*) FROM books{clause}", args).fetchone()[0]
 

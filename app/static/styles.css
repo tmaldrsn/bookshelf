@@ -363,3 +363,5 @@ h1, h2, .item .title, .grid .gt { font-family: var(--display); }
   body.twopane .detail .back { display: none; }
   body.twopane .grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
 }
+
+.purchase summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }

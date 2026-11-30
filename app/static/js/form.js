@@ -10,6 +10,7 @@ const EMPTY = {
   title: '', subtitle: '', authors: '', isbn13: '', isbn10: '', publisher: '', published_year: '',
   series: '', series_number: '', edition: '', format: '', page_count: null, description: '',
   owner: '', location: '', tags: [], notes: '', cover_url: '', copies: 1,
+  price: '', purchased_at: '', purchased_from: '', condition: '', signed: 0, first_printing: 0,
 };
 
 function bookForm(b) {
@@ -49,6 +50,18 @@ function bookForm(b) {
         <input type="number" id="f_page_count" name="page_count" value="${esc(b.page_count ?? '')}" inputmode="numeric"></div>
       ${f('cover_url', 'Cover image URL', 'type="url"')}
     </div>
+    <details class="field purchase" ${b.price || b.purchased_at || b.purchased_from || b.condition || b.signed || b.first_printing ? 'open' : ''}>
+      <summary>Purchase and condition</summary>
+      <div class="grid2">${f('price', 'Price', 'inputmode="decimal" placeholder="12.99"')}
+        <div class="field"><label for="f_purchased_at">Bought on</label>
+          <input type="date" id="f_purchased_at" name="purchased_at" value="${esc(b.purchased_at)}"></div></div>
+      ${f('purchased_from', 'Bought from', 'placeholder="Shop, site or person"')}
+      <div class="field"><label for="f_condition">Condition</label><select id="f_condition" name="condition">
+        <option value="">—</option>${CONFIG.conditions.map((x) => `<option ${x === b.condition ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+      </select></div>
+      <label class="check"><input type="checkbox" name="signed" ${b.signed ? 'checked' : ''}> Signed</label>
+      <label class="check"><input type="checkbox" name="first_printing" ${b.first_printing ? 'checked' : ''}> First printing</label>
+    </details>
     <div class="field"><label for="f_notes">Notes</label><textarea id="f_notes" name="notes">${esc(b.notes)}</textarea></div>
     <div class="field"><label for="f_description">Description</label><textarea id="f_description" name="description">${esc(b.description)}</textarea></div>
     <div class="sticky-actions"><button class="btn primary block big" type="submit">Save book</button></div>
@@ -82,6 +95,8 @@ function wireForm(onSubmit) {
     data.tags = data.tags.split(',').map((t) => t.trim()).filter(Boolean);
     data.page_count = data.page_count ? parseInt(data.page_count, 10) : null;
     data.copies = parseInt(data.copies, 10) || 1;
+    data.signed = form.signed.checked;
+    data.first_printing = form.first_printing.checked;
     if (data.owner) store('lastOwner', data.owner);
     const btn = form.querySelector('[type=submit]');
     btn.disabled = true;

@@ -65,6 +65,40 @@ class BookIn(BaseModel):
     cover_url: str | None = None
     copies: int | None = Field(None, ge=1, le=1000)
     read_at: str | None = None   # YYYY-MM-DD, or "" for unread
+    price: str | None = None
+    purchased_at: str | None = None
+    purchased_from: str | None = None
+    condition: str | None = None
+    signed: bool | None = None
+    first_printing: bool | None = None
+
+    @field_validator("price")
+    @classmethod
+    def _check_price(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return v
+        try:
+            return db._clean_price(v)
+        except ValueError as e:
+            raise ValueError(str(e)) from e
+
+    @field_validator("purchased_at")
+    @classmethod
+    def _check_purchased_at(cls, v: str | None) -> str | None:
+        v = (v or "").strip() if v is not None else None
+        if v:
+            try:
+                date.fromisoformat(v)
+            except ValueError as e:
+                raise ValueError("purchased_at must be a date like 2026-11-15") from e
+        return v
+
+    @field_validator("condition")
+    @classmethod
+    def _check_condition(cls, v: str | None) -> str | None:
+        if v and v not in db.CONDITIONS:
+            raise ValueError(f"condition must be one of: {', '.join(db.CONDITIONS)}")
+        return v
 
     @field_validator("read_at")
     @classmethod
@@ -109,7 +143,7 @@ async def _read_upload(file: UploadFile) -> bytes:
 def config():
     stats = {k: list(v) if isinstance(v, list) else v for k, v in db.summary().items()}
     stats["owners"] = list(dict.fromkeys([*OWNERS, *stats["owners"]]))
-    return {"formats": FORMATS, **stats}
+    return {"formats": FORMATS, "conditions": db.CONDITIONS, **stats}
 
 
 @app.get("/api/snapshot")
@@ -134,12 +168,14 @@ def duplicates(title: str = "", authors: str = "", isbn13: str = "", isbn10: str
 @app.get("/api/books")
 def list_books(response: Response, owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
                limit: int = 500, offset: int = 0, missing_isbn: bool = False, read: str = "", q: str = "",
-               format: str = "", no_cover: bool = False):  # noqa: A002 - query parameter name
+               format: str = "", no_cover: bool = False,  # noqa: A002 - query parameter name
+               signed: bool = False, first_printing: bool = False, condition: str = ""):
     """One page of books. The real number of matches (not just this page) is in X-Total-Count."""
     response.headers["X-Total-Count"] = str(
-        db.count_books(owner, tag, location, missing_isbn, read, q, format, no_cover))
+        db.count_books(owner, tag, location, missing_isbn, read, q, format, no_cover, signed, first_printing,
+                       condition))
     return db.list_books(owner, tag, location, sort, max(1, min(limit, 2000)), max(0, offset), missing_isbn, read,
-                         q, format, no_cover)
+                         q, format, no_cover, signed, first_printing, condition)
 
 
 @app.post("/api/books", status_code=201)

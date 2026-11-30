@@ -5,7 +5,7 @@ import { CONFIG, loadConfig, state } from './state.js';
 import { bookItem, coverHTML, errorHTML } from './ui.js';
 import { $, $$, applyTheme, debounce, esc, store, view } from './util.js';
 
-const DEFAULTS = { owner: '', tag: '', sort: 'recent', missing: false, read: '', q: '', format: '', nocover: false, view: 'grid' };
+const DEFAULTS = { owner: '', tag: '', sort: 'recent', missing: false, read: '', q: '', format: '', nocover: false, signed: false, first: false, condition: '', view: 'grid' };
 const VIEWS = { grid: 'Grid', list: 'List', shelf: 'Shelf' };
 const PAGE = 100;
 
@@ -31,7 +31,7 @@ function readParams(params) {
   return s;
 }
 
-const activeCount = (s) => ['tag', 'format', 'read'].filter((k) => s[k]).length + (s.missing ? 1 : 0) + (s.nocover ? 1 : 0)
+const activeCount = (s) => ['tag', 'format', 'read'].filter((k) => s[k]).length + (s.missing ? 1 : 0) + (s.nocover ? 1 : 0) + (s.signed ? 1 : 0) + (s.first ? 1 : 0) + (s.condition ? 1 : 0)
   + (s.sort !== 'recent' ? 1 : 0);
 
 export async function renderLibrary(_m, params) {
@@ -72,6 +72,9 @@ export async function renderLibrary(_m, params) {
         <label class="sf">Format<select id="format">${options(CONFIG.formats, s.format, 'Any format')}</select></label>
         <label class="sf">Read
           <select id="read"><option value="">Any</option><option value="read">Read</option><option value="unread">Unread</option></select></label>
+        <label class="sf">Condition<select id="condition">${options(CONFIG.conditions, s.condition, 'Any condition')}</select></label>
+        <label class="check"><input type="checkbox" id="signed"> Signed</label>
+        <label class="check"><input type="checkbox" id="first"> First printing</label>
         <label class="check"><input type="checkbox" id="missing"> Needs ISBN${CONFIG.missing_isbn ? ` (${CONFIG.missing_isbn})` : ''}</label>
         <label class="check"><input type="checkbox" id="nocover"> Needs a cover</label>
         <button class="btn block" id="resetFilters" style="margin-top:12px">Clear filters</button>
@@ -93,6 +96,8 @@ export async function renderLibrary(_m, params) {
   $('#read').value = s.read;
   $('#missing').checked = s.missing;
   $('#nocover').checked = s.nocover;
+  $('#signed').checked = s.signed;
+  $('#first').checked = s.first;
 
   // The tapped cover gets a name so the browser can animate it into the book page.
   view.onclick = (e) => {
@@ -123,7 +128,7 @@ export async function renderLibrary(_m, params) {
     sync();
     const qs = (offset, limit) => new URLSearchParams({
       owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read, q: s.q, format: s.format,
-      no_cover: s.nocover, limit, offset,
+      no_cover: s.nocover, signed: s.signed, first_printing: s.first, condition: s.condition, limit, offset,
     });
     let first;
     try { first = await apiList(`/api/books?${qs(0, Math.max(PAGE, restoreTo?.loaded || 0))}`); } catch (e) {
@@ -180,6 +185,9 @@ export async function renderLibrary(_m, params) {
   bind('#read', 'read');
   bind('#missing', 'missing', (el) => el.checked);
   bind('#nocover', 'nocover', (el) => el.checked);
+  bind('#signed', 'signed', (el) => el.checked);
+  bind('#first', 'first', (el) => el.checked);
+  bind('#condition', 'condition');
   $('#viewBtn').onclick = () => {
     const order = Object.keys(VIEWS);
     s.view = order[(order.indexOf(s.view) + 1) % order.length];
@@ -199,6 +207,7 @@ export async function renderLibrary(_m, params) {
     Object.assign(s, { ...DEFAULTS, owner: s.owner, q: s.q, view: s.view });
     $('#sort').value = 'recent'; $('#tag').value = ''; $('#format').value = ''; $('#read').value = '';
     $('#missing').checked = false; $('#nocover').checked = false;
+    $('#signed').checked = false; $('#first').checked = false; $('#condition').value = '';
     load();
   };
   load(restore);

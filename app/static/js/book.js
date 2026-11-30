@@ -50,6 +50,9 @@ export async function renderBook(m, _params, root = view) {
       ${fact('Pages', b.page_count)}
       ${fact('ISBN-13', b.isbn13)}
       ${fact('ISBN-10', b.isbn10)}
+      ${fact('Condition', b.condition)}
+      ${fact('Price', b.price && `${b.price}`)}
+      ${fact('Bought', [b.purchased_at, b.purchased_from && `from ${b.purchased_from}`].filter(Boolean).join(' '))}
       ${fact('Copies', b.copies > 1 ? b.copies : '')}
       ${fact('Added', localDate(b.created_at))}
     </dl></div>

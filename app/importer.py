@@ -35,7 +35,8 @@ ALIASES = {
     "author": "authors", "isbn": "isbn13", "year": "published_year", "pages": "page_count",
     "isbn-13": "isbn13", "isbn_13": "isbn13", "book_#": "series_number", "shelf": "location",
     "edition_details": "edition", "tag": "tags", "genre": "tags", "publisher_name": "publisher",
-    "edition_notes": "edition",
+    "edition_notes": "edition", "bought_from": "purchased_from", "store": "purchased_from",
+    "date_purchased": "purchased_at", "purchase_date": "purchased_at", "first_edition": "first_printing",
 }
 TEXT_FIELDS = [f for f in db.FIELDS if f not in ("page_count", "tags", "copies", "cover_file")]
 
@@ -73,6 +74,11 @@ def normalize_row(raw: dict) -> dict:
                 value = int(value)
             except (TypeError, ValueError):
                 continue
+        if k == "price":
+            try:
+                value = db._clean_price(value)
+            except ValueError:
+                continue   # a price we can't read is dropped rather than failing the whole row
         row[k] = value
     out = {k: v for k, v in row.items() if k in db.FIELDS}
     conf = str(raw.get("confidence", "") or raw.get("read_confidence", "")).strip().lower()

@@ -252,6 +252,7 @@ def test_back_on_a_directly_opened_book_goes_to_the_library(browser, server, add
 def test_back_inside_the_app_returns_to_the_previous_screen(browser, server, add):
     book = add("Dune")
     pg = open_page(browser, f"{server}/#/add")
+    sync_api.expect(pg.locator("h1")).to_have_text("Add a book")   # the app has booted and listens for hash changes
     pg.goto(f"{server}/#/book/{book['id']}")   # hash navigation inside the app
     pg.click("#backLink")
     sync_api.expect(pg.locator("h1")).to_have_text("Add a book")
@@ -268,6 +269,7 @@ def test_offline_search_shows_a_friendly_message(browser, server):
 def test_failed_library_request_shows_an_error_and_retry(browser, server, add):
     add("Dune")
     pg = open_page(browser, server)
+    sync_api.expect(pg.locator("#q")).to_be_visible()   # booted, so the home view's own request is done
     pg.route("**/api/books?*", lambda r: r.abort())
     pg.goto(f"{server}/#/library")
     sync_api.expect(pg.locator("#retry")).to_be_visible()
@@ -299,3 +301,18 @@ def test_slow_home_view_cannot_overwrite_newer_search_results(browser, server, a
     sync_api.expect(pg.locator(".verdict.own")).to_be_visible()
     pg.wait_for_timeout(2500)         # the slow home response arrives late
     sync_api.expect(pg.locator(".verdict.own")).to_be_visible()
+
+
+def test_shell_opens_offline_from_the_service_worker_cache(browser, server):
+    url = server.replace("127.0.0.1", "localhost")
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    pg = ctx.new_page()
+    pg.goto(url)
+    pg.evaluate("navigator.serviceWorker.ready.then(() => true)")
+    pg.reload()   # now controlled by the worker
+    pg.wait_for_function("navigator.serviceWorker.controller !== null")
+    keys = pg.evaluate("caches.keys().then(async (ks) => (await (await caches.open(ks[0])).keys()).length)")
+    assert keys >= 20   # shell, modules, icons, manifest and ZXing were all precached
+    ctx.set_offline(True)
+    pg.reload()
+    sync_api.expect(pg.locator("#q")).to_be_visible()   # the shell rendered with no network

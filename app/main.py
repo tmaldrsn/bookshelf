@@ -13,7 +13,8 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from fastapi import FastAPI, File, HTTPException, Response, UploadFile  # noqa: E402
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile  # noqa: E402
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 from fastapi.responses import FileResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field, field_validator  # noqa: E402
@@ -27,6 +28,20 @@ MAX_UPLOAD = 25 * 1024 * 1024
 
 db.init()
 app = FastAPI(title="Bookshelf")
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+@app.middleware("http")
+async def cache_headers(request: Request, call_next):
+    """Covers never change under a given name; the app shell must always be revalidated so updates arrive."""
+    resp = await call_next(request)
+    path = request.url.path
+    if resp.status_code == 200 and "cache-control" not in resp.headers:
+        if path.startswith("/covers/"):
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif not path.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 class BookIn(BaseModel):

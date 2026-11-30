@@ -224,6 +224,10 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 /* ---------- misc ---------- */
 .empty { text-align: center; padding: 32px 12px; color: var(--muted); }
 .empty .big { font-size: 2.4rem; margin-bottom: 4px; }
+.update { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 8px); z-index: 30; border: 0;
+  border-radius: 12px; padding: 12px 14px; font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-text);
+  box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+.update.hidden { display: none; }
 .toast {
   position: fixed; left: 50%; bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom));
   transform: translate(-50%, 20px); opacity: 0; pointer-events: none;

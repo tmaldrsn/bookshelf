@@ -15,3 +15,30 @@ def test_service_worker_precaches_every_module():
 def test_index_loads_app_as_a_module():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert '<script type="module" src="/static/app.js">' in html
+
+
+def test_service_worker_precaches_zxing_icons_and_manifest():
+    sw = (STATIC / "sw.js").read_text(encoding="utf-8")
+    for path in ("/static/vendor/zxing.min.js", "/static/icon-192.png", "/static/icon-512.png",
+                 "/static/icon.svg", "/manifest.webmanifest", "/"):
+        assert f"'{path}'" in sw
+    for path in re.findall(r"'(/static/[^']+)'", sw):
+        assert (STATIC / path.removeprefix("/static/")).exists(), path
+
+
+def test_shell_files_are_revalidated_and_covers_are_immutable(client):
+    from app.main import app
+
+    # The covers folder is mounted when the app is imported, so write into the mounted directory.
+    mount = next(r for r in app.routes if getattr(r, "path", "") == "/covers")
+    (Path(mount.app.directory) / "abc.jpg").write_bytes(b"x")
+    assert client.get("/static/styles.css").headers["cache-control"] == "no-cache"
+    assert client.get("/sw.js").headers["cache-control"] == "no-cache"
+    assert client.get("/").headers["cache-control"] == "no-cache"
+    assert "immutable" in client.get("/covers/abc.jpg").headers["cache-control"]
+    assert "no-cache" not in client.get("/api/config").headers.get("cache-control", "")
+
+
+def test_large_responses_are_gzipped(client):
+    r = client.get("/static/styles.css", headers={"accept-encoding": "gzip"})
+    assert r.headers.get("content-encoding") == "gzip"

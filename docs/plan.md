@@ -307,13 +307,13 @@ except where a dependency is noted.
   time (the semaphore never overlaps), so 500 books take 10 to 15 minutes. Run lookups
   concurrently (4 at a time), then insert in file order; make the dry run detect
   duplicates within the same file so its counts match a real run. Where:
-  `app/importer.py:395-443`. STATUS: Not built.
+  `app/importer.py:395-443`. STATUS: Done (bb39910).
 - **B54** (P3, S) **API tidy-up.** Pydantic response models and one error shape
   (`{detail, code}`); remove `POST /api/books/bulk` (unused by the UI and skips
   duplicate checks) or route it through the importer's rules; remove dead code
   (`importer.TEXT_FIELDS`, the unused semaphore); serve a real favicon instead of the
   HTML page at `/favicon.ico`. Where: `app/main.py:518-522`, `app/importer.py:305`.
-  STATUS: Not built.
+  STATUS: Done (bb39910).
 
 ### F. Quality, operations and security
 
@@ -330,25 +330,25 @@ except where a dependency is noted.
 - **B57** (P2, S) **See that backups are working.** Show "Last backup 2 days ago" in the
   app (home screen or a small status page) and warn after 3 days; record a failed backup
   so the app can say so. Merge the README's two Backup sections into one. Where:
-  `app/backup.py`, `README.md`. STATUS: Not built.
+  `app/backup.py`, `README.md`. STATUS: Done (5d1a67d).
 - **B58** (P3, S) **Logs and a health check.** Autostart runs the app hidden and discards
   its output. Write a rotating log to `data/logs/` and add `/api/health` (database OK,
   last backup age, app version). Where: `app/main.py`, `scripts/install-autostart.ps1`.
-  STATUS: Not built.
+  STATUS: Done (5d1a67d). The autostart script change (console log) is not yet tried on the real scheduled task.
 - **B59** (P3, S) **Safer cover downloads.** The server downloads any `cover_url`,
   follows redirects and reads the whole body. Allow only `http(s)` to public addresses
   (check after each redirect), only image content types, and cap the size (about 10 MB).
-  Where: `app/main.py:468-478`, `app/lookup.py:245-257`. STATUS: Not built.
+  Where: `app/main.py:468-478`, `app/lookup.py:245-257`. STATUS: Done (c767b84). Addresses are checked before each request, not pinned, so a hostile DNS server could still change its answer in between.
 - **B60** (P3, S) **Security headers.** Replace the inline `onerror` handler in
   `coverHTML()` with one delegated listener, then send a Content-Security-Policy,
   `X-Content-Type-Options: nosniff` and `Referrer-Policy`. Inline `style=""` attributes
   must move to CSS classes first. Where: `app/static/app.js:66-70`, `app/main.py`.
-  STATUS: Not built.
+  STATUS: Partly built (1032f49). Script, connections and frames are locked down and inline handlers are gone; about 70 inline style attributes remain, so the policy allows them (`style-src-attr`).
 - **B61** (P3, S) **Docs and config fixes.** `.env.example` suggests `0.0.0.0` while the
   README says keep `127.0.0.1`; `pyproject.toml` still says "Add your description here";
   record the bundled ZXing version and license (`app/static/vendor/VENDOR.md`); add
   `backup.py` to the README's layout list; a short API and data-model section.
-  STATUS: Not built.
+  STATUS: Partly built (e1b4221). The bundled ZXing version could not be read from the file, so VENDOR.md records its checksum and asks for the version to be filled in.
 - **B62** (P3, M) **Split `app.js` into modules.** 839 lines mixing router, API helpers,
   scanner, forms and views. Split into native ES modules (for example `api.js`,
   `router.js`, `scanner.js`, one file per view) loaded with `<script type="module">`, no

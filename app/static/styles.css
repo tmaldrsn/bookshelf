@@ -350,3 +350,16 @@ h1, h2, .item .title, .grid .gt { font-family: var(--display); }
 .themebtn { border: 0; background: none; color: var(--accent); font-weight: 600; min-height: 44px; cursor: pointer; }
 ::view-transition-group(cover) { animation-duration: .25s; }
 .covername { view-transition-name: cover; }
+
+/* Two panes on wide screens (B27) */
+.detail { display: none; }
+.sel { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; }
+@media (min-width: 900px) {
+  .view { max-width: 760px; }
+  body.twopane { display: grid; grid-template-columns: minmax(340px, 460px) minmax(0, 1fr); gap: 28px; max-width: 1240px; margin: 0 auto; }
+  body.twopane .view { max-width: none; }
+  body.twopane .detail { display: block; position: sticky; top: 16px; align-self: start; max-height: calc(100vh - 32px);
+    overflow: auto; padding-right: 4px; }
+  body.twopane .detail .back { display: none; }
+  body.twopane .grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+}

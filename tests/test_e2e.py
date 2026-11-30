@@ -488,3 +488,27 @@ def test_theme_toggle_owner_colours_and_dark_launch(browser, server, add):
     hues = set(pg.eval_on_selector_all(".chip.owner", "els => els.map(e => e.style.getPropertyValue('--oh'))"))
     assert len(hues) == 2   # each owner has its own colour
     assert pg.locator("meta[name=theme-color]").count() == 2
+
+
+def test_wide_screen_shows_list_and_book_side_by_side_and_slash_focuses_search(browser, server, add):
+    add("Dune", authors="Frank Herbert")
+    emma = add("Emma", authors="Jane Austen")
+    ctx = browser.new_context(viewport={"width": 1200, "height": 800})
+    pg = ctx.new_page()
+    pg.goto(f"{server}/#/library?sort=title")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(2)
+    pg.click(f"#gridItems a[href='#/book/{emma['id']}']")
+    sync_api.expect(pg.locator("#detail h1")).to_have_text("Emma")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(2)   # the list stayed
+    assert pg.evaluate("document.body.classList.contains('twopane')")
+    sync_api.expect(pg.locator("#gridItems a.sel")).to_have_count(1)
+    left, right = pg.locator("#view").bounding_box(), pg.locator("#detail").bounding_box()
+    assert left["x"] + left["width"] <= right["x"]   # side by side
+    pg.click("#gridItems a >> nth=0")
+    sync_api.expect(pg.locator("#detail h1")).to_have_text("Dune")
+    # "/" focuses search from anywhere that is not a text field
+    pg.keyboard.press("/")
+    sync_api.expect(pg.locator("#q")).to_be_focused()
+    # narrow screens keep the single-pane flow
+    pg.set_viewport_size({"width": 390, "height": 844})
+    sync_api.expect(pg.locator("#detail")).to_be_hidden()

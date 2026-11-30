@@ -1,7 +1,7 @@
 // Service worker: the app shell is served from cache at once and refreshed in the background, so opening the app in
 // a shop on a weak connection never waits on the network. API calls always go to the network.
 // Bump CACHE whenever any shell file changes: that is what makes the "New version" prompt appear.
-const CACHE = 'bookshelf-v6';
+const CACHE = 'bookshelf-v7';
 const SHELL = [
   '/', '/manifest.webmanifest', '/static/styles.css', '/static/app.js',
   '/static/icon.svg', '/static/icon-192.png', '/static/icon-512.png', '/static/vendor/zxing.min.js',

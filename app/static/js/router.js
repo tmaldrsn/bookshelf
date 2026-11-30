@@ -6,7 +6,7 @@ import { renderAdd, renderEdit } from './form.js';
 import { renderBarcode } from './scan.js';
 import { stopCamera } from './scanner.js';
 import { state } from './state.js';
-import { $$ } from './util.js';
+import { $, $$ } from './util.js';
 
 const routes = [
   [/^#\/?$/, renderSearch, 'search'],
@@ -24,6 +24,21 @@ let prevRoute = null;
 let libraryScroll = null;
 window.addEventListener('popstate', () => { viaPop = true; });
 
+// On a wide screen the list and the selected book sit side by side (B27): #view keeps the list, #detail the book.
+const wideQuery = matchMedia('(min-width: 900px)');
+const detail = $('#detail');
+let listShown = null;     // 'library' | 'search' | null: which list #view currently holds
+
+function markSelected() {
+  const id = (location.hash.match(/^#\/book\/(\d+)/) || [])[1];
+  document.querySelectorAll('#view a.item, #view .grid a, #view .shelf a').forEach((a) => {
+    a.classList.toggle('sel', !!id && a.getAttribute('href') === `#/book/${id}`);
+  });
+}
+new MutationObserver(() => { if (document.body.classList.contains('twopane')) markSelected(); })
+  .observe($('#view'), { childList: true, subtree: true });
+wideQuery.addEventListener('change', () => route());
+
 export function route() {
   stopCamera();
   if (prevRoute === 'library-list') libraryScroll = { y: window.scrollY, loaded: state.libLoaded || 0 };
@@ -38,6 +53,22 @@ export function route() {
         if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       });
       const isList = fn === renderLibrary;
+      const isBook = fn === renderBook;
+      document.body.classList.toggle('twopane', isBook && wideQuery.matches);
+      if (isBook && wideQuery.matches) {
+        // Keep the list (and its scroll position) where it is; only the book on the right changes.
+        detail.classList.remove('hidden');
+        if (!listShown) {
+          listShown = 'library';
+          renderLibrary(null, new URLSearchParams());
+        }
+        fn(m, params, detail);
+        markSelected();
+        return;
+      }
+      detail.classList.add('hidden');
+      detail.innerHTML = '';
+      listShown = isList ? 'library' : fn === renderSearch ? 'search' : null;
       const fromList = prevRoute === 'library-list';
       state.restore = isList && viaPop && libraryScroll ? libraryScroll : null;
       viaPop = false;

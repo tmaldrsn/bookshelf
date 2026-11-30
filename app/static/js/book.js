@@ -6,15 +6,15 @@ import { $, esc, filePicker, localDate, shrink, toast, todayISO, view } from './
 
 // ---------- Book detail ----------
 
-export async function renderBook(m) {
+export async function renderBook(m, _params, root = view) {
   let b;
   try { b = await api(`/api/books/${m[1]}`); } catch (e) {
-    view.innerHTML = `<a class="back" href="#/library">‹ Library</a>${errorHTML(e)}`;
-    $('#retry').onclick = () => renderBook(m);
+    root.innerHTML = `<a class="back" href="#/library">‹ Library</a>${errorHTML(e)}`;
+    $('#retry').onclick = () => renderBook(m, null, root);
     return;
   }
   const fact = (label, value) => (value ? `<dt>${label}</dt><dd>${esc(value)}</dd>` : '');
-  view.innerHTML = `
+  root.innerHTML = `
     <div class="bookbar">
       <a class="back" href="#/library" id="backLink">‹ Back</a>
       <span class="bookbar-actions">
@@ -84,7 +84,7 @@ export async function renderBook(m) {
   moreBtn.onclick = (e) => { e.stopPropagation(); setMenu(menu.classList.contains('hidden')); };
   menu.onclick = () => setMenu(false);
   document.addEventListener('click', () => setMenu(false), { once: true });
-  view.onkeydown = (e) => { if (e.key === 'Escape') { setMenu(false); moreBtn.focus(); } };
+  root.onkeydown = (e) => { if (e.key === 'Escape') { setMenu(false); moreBtn.focus(); } };
   // Back goes to the previous screen inside the app; opened directly, it goes to the Library instead of leaving.
   $('#backLink').onclick = (e) => { if (state.nav > 0) { e.preventDefault(); history.back(); } };
   const sendPhoto = async (file) => {
@@ -93,14 +93,14 @@ export async function renderBook(m) {
     try {
       await api(`/api/books/${b.id}/cover`, { method: 'POST', body: fd });
       toast('Photo saved');
-      renderBook(m);
+      renderBook(m, null, root);
     } catch (e) { toast(e.message, true); }
   };
   const setRead = async (read_at) => {
     try {
       await api(`/api/books/${b.id}`, { method: 'PUT', json: { read_at } });
       toast(read_at ? 'Marked as read' : 'Marked unread');
-      renderBook(m);
+      renderBook(m, null, root);
     } catch (e) { toast(e.message, true); }
   };
   $('#toggleRead').onclick = () => setRead(b.read_at ? '' : todayISO());

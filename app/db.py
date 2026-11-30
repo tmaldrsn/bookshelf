@@ -65,6 +65,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(
     tokenize = 'unicode61 remove_diacritics 2'
 );
 
+-- Books someone wants but nobody owns yet (B29). Deliberately not in `books`: a wish is never "owned".
+CREATE TABLE IF NOT EXISTS wishes (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    authors    TEXT NOT NULL DEFAULT '',
+    isbn13     TEXT NOT NULL DEFAULT '',
+    isbn10     TEXT NOT NULL DEFAULT '',
+    format     TEXT NOT NULL DEFAULT '',   -- the format wanted, e.g. Hardcover
+    wanted_by  TEXT NOT NULL DEFAULT '',   -- an owner name
+    notes      TEXT NOT NULL DEFAULT '',
+    cover_url  TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Small key/value settings, such as the yearly reading goal (B35).
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -563,6 +577,76 @@ def year_review(year: int) -> dict:
     }
 
 
+WISH_FIELDS = ("title", "authors", "isbn13", "isbn10", "format", "wanted_by", "notes", "cover_url")
+
+
+def list_wishes() -> list[dict]:
+    with connect() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM wishes ORDER BY id DESC")]
+
+
+def add_wish(data: dict) -> dict:
+    fields = {k: (data.get(k) or "").strip() for k in WISH_FIELDS}
+    if not fields["title"]:
+        raise ValueError("title is required")
+    fields["isbn13"], fields["isbn10"] = normalize_isbns(fields["isbn13"], fields["isbn10"])
+    with connect() as conn:
+        cur = conn.execute(f"INSERT INTO wishes ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+                           list(fields.values()))
+        return dict(conn.execute("SELECT * FROM wishes WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+def delete_wish(wish_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM wishes WHERE id = ?", (wish_id,)).fetchone()
+        if row:
+            conn.execute("DELETE FROM wishes WHERE id = ?", (wish_id,))
+        return dict(row) if row else None
+
+
+def buy_wish(wish_id: int, owner: str = "") -> dict | None:
+    """Move a wish into the library in one step, keeping what we know about it."""
+    wish = delete_wish(wish_id)
+    if not wish:
+        return None
+    data = {k: wish[k] for k in ("title", "authors", "isbn13", "isbn10", "format", "notes", "cover_url") if wish[k]}
+    data["owner"] = owner or wish["wanted_by"]
+    try:
+        return create_book(data)
+    except Exception:
+        add_wish(wish)   # never lose the wish if the book could not be created
+        raise
+
+
+def find_wishes(text: str = "", authors: str = "", isbn13: str = "", isbn10: str = "") -> list[dict]:
+    """Wishes that are this book: same ISBN, or the same main title (and author surname when both are known)."""
+    i13, i10 = normalize_isbns(isbn13, isbn10)
+    query = _query_forms(text) if text else None
+    surname = (_tokens(_first_author(authors)) or [""])[-1] if authors else ""
+    out = []
+    for w in list_wishes():
+        if (i13 and w["isbn13"] == i13) or (i10 and w["isbn10"] == i10):
+            out.append(w)
+        elif query and query[0] and _owns_title(query, _title_forms({**w, "subtitle": ""})):
+            if surname and w["authors"] and surname not in _tokens(w["authors"]):
+                continue
+            out.append(w)
+    return out
+
+
+def wishlist_text() -> str:
+    """The wishlist as a plain bulleted list, ready to paste into a text message."""
+    lines = []
+    for w in reversed(list_wishes()):
+        line = f"- {w['title']}"
+        if w["authors"]:
+            line += f" by {w['authors']}"
+        if w["format"]:
+            line += f" ({w['format'].lower()})"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def count_missing_isbn() -> int:
     with connect() as conn:
         return conn.execute("SELECT COUNT(*) FROM books WHERE isbn13 = '' AND isbn10 = ''").fetchone()[0]
@@ -668,7 +752,7 @@ def search(q: str, limit: int = 25) -> dict:
     "similar" is the amber "Did you mean…?" list (partial titles, authors, typos); "mentioned" holds hits that
     only appear in notes, publisher or edition text. Each list is capped at `limit`; `total` is the real count.
     """
-    out: dict = {"verdict": "none", "owned": [], "similar": [], "mentioned": [], "total": 0}
+    out: dict = {"verdict": "none", "owned": [], "similar": [], "mentioned": [], "total": 0, "wishes": []}
     q = (q or "").strip()
     if not q:
         return out
@@ -707,6 +791,7 @@ def search(q: str, limit: int = 25) -> dict:
         out["similar"] = _by_ids(conn, similar_ids[:limit])
         out["mentioned"] = _by_ids(conn, mentioned_ids[:limit])
         out["total"] = len(owned_ids) + len(similar_ids) + len(mentioned_ids)
+    out["wishes"] = find_wishes(q, isbn13=q if isbn_query else "")
     out["verdict"] = ("owned" if out["owned"] else "similar" if out["similar"]
                       else "mentioned" if out["mentioned"] else "none")
     return out

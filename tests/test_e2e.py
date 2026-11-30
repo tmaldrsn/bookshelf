@@ -535,3 +535,22 @@ def test_year_in_review_page_from_stats(browser, server, add):
     pg.click("a[href='#/year/2024']")
     sync_api.expect(pg.locator("h1")).to_have_text("2024 in review")
     sync_api.expect(pg.locator("body")).to_contain_text("Longest book")
+
+
+def test_wishlist_flow_from_search_to_bought_it(browser, server):
+    pg = open_page(browser, server)
+    pg.fill("#q", "Piranesi")
+    sync_api.expect(pg.locator(".verdict.none")).to_be_visible()
+    pg.click("[data-wish-add]")
+    sync_api.expect(pg.locator("#toast")).to_contain_text("wishlist")
+    pg.fill("#q", "")
+    pg.fill("#q", "Piranesi")
+    sync_api.expect(pg.locator(".verdict.maybe")).to_contain_text("On your wishlist")
+    sync_api.expect(pg.locator(".verdict.own")).to_have_count(0)   # a wish is not "owned"
+    pg.goto(f"{server}/#/wishlist")
+    sync_api.expect(pg.locator("h1")).to_have_text("Wishlist")
+    sync_api.expect(pg.locator("body")).to_contain_text("Piranesi")
+    pg.click("[data-wish-buy]")
+    sync_api.expect(pg.locator("h1")).to_have_text("Piranesi")
+    pg.goto(f"{server}/#/wishlist")
+    sync_api.expect(pg.locator("body")).to_contain_text("Nothing on the wishlist yet")

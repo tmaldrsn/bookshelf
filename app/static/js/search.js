@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
 import { asOf, searchOffline } from './offline.js';
+import { wishBanner, wireWishButtons } from './wishlist.js';
 import { bookItem, errorHTML } from './ui.js';
 import { $, debounce, esc, store, view, ICON_BARCODE } from './util.js';
 
@@ -35,6 +36,7 @@ export function renderSearch() {
       const res = await api(`/api/search?q=${encodeURIComponent(q)}`);
       if (id !== runId) return; // a newer search is in flight
       results.innerHTML = searchResultsHTML(q, res);
+      wireWishButtons(results, () => run());
     } catch (e) {
       if (id !== runId) return;
       // No signal: answer from the copy of the library kept on this device, if there is one.
@@ -76,8 +78,10 @@ function searchResultsHTML(q, res) {
   const list = (books) => `<div class="list">${books.map(bookItem).join('')}</div>`;
   const shown = owned.length + similar.length + mentioned.length;
   const capped = total > shown ? `<p class="small muted">Showing ${shown} of ${total} matches</p>` : '';
-  const addBtn = `<a class="btn block" href="#/add?q=${encodeURIComponent(q)}">Look it up &amp; add it</a>`;
-  let html = '';
+  const addBtn = `<a class="btn block" href="#/add?q=${encodeURIComponent(q)}">Look it up &amp; add it</a>
+    <button class="btn block" style="margin-top:10px" data-wish-add="${esc(q)}">Add to wishlist</button>`;
+  const wishes = res.wishes || [];
+  let html = wishBanner(wishes, { owned: owned.length > 0 });
   if (owned.length) {
     const who = owned.map((b) => (b.owner ? `${b.owner}'s copy` : 'In your library'));
     html += `<div class="verdict own"><span class="mark">✓</span><div>You own ${owned.length === 1 ? 'this' : `${owned.length} matching books`}

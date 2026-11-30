@@ -144,8 +144,61 @@ def config():
     stats = {k: list(v) if isinstance(v, list) else v for k, v in db.summary().items()}
     stats["owners"] = list(dict.fromkeys([*OWNERS, *stats["owners"]]))
     year = date.today().year
-    return {"formats": FORMATS, "conditions": db.CONDITIONS, "goal": db.yearly_goal(), "year": year,
-            "read_this_year": db.read_in_year(year), **stats}
+    return {"formats": FORMATS, "conditions": db.CONDITIONS, "wishes": len(db.list_wishes()),
+            "goal": db.yearly_goal(), "year": year, "read_this_year": db.read_in_year(year), **stats}
+
+
+class WishIn(BaseModel):
+    title: str
+    authors: str = ""
+    isbn13: str = ""
+    isbn10: str = ""
+    format: str = ""
+    wanted_by: str = ""
+    notes: str = ""
+    cover_url: str = ""
+
+
+class BuyIn(BaseModel):
+    owner: str = ""
+
+
+@app.get("/api/wishes")
+def wishes():
+    return db.list_wishes()
+
+
+@app.post("/api/wishes", status_code=201)
+def add_wish(w: WishIn):
+    try:
+        return db.add_wish(w.model_dump())
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.get("/api/wishes/share.txt")
+def share_wishes():
+    return Response(db.wishlist_text(), media_type="text/plain; charset=utf-8")
+
+
+@app.delete("/api/wishes/{wish_id}")
+def delete_wish(wish_id: int):
+    if not db.delete_wish(wish_id):
+        raise HTTPException(404, "Wish not found")
+    return {"ok": True}
+
+
+@app.post("/api/wishes/{wish_id}/buy")
+async def buy_wish(wish_id: int, body: BuyIn | None = None):
+    """Bought it: the wish becomes a library book, details kept, cover cached."""
+    book = db.buy_wish(wish_id, body.owner if body else "")
+    if not book:
+        raise HTTPException(404, "Wish not found")
+    if book.get("cover_url") and not book.get("cover_file"):
+        data = await _with_cover({"cover_url": book["cover_url"]}, book)
+        if data.get("cover_file"):
+            book = db.update_book(book["id"], {"cover_file": data["cover_file"]}) or book
+    return book
 
 
 @app.get("/api/stats")
@@ -284,11 +337,20 @@ async def by_isbn(isbn: str):
                 "isbn13": i13, "isbn10": i10, "publisher": o["publisher"], "published_year": o["published_year"],
                 "page_count": o["page_count"], "description": o["description"], "cover_url": o["cover_url"],
                 "source": "Your library"}
-        return {"book": book, "found": True, **db.match_for_scan(o["title"], o["authors"], i13, i10)}
+        return {"book": book, "found": True, **_scan_wishes(book, i13, i10),
+                **db.match_for_scan(o["title"], o["authors"], i13, i10)}
     meta = await lookup.lookup_isbn(clean)
     book = meta or {"title": "", "authors": "", "isbn13": i13, "isbn10": i10, "cover_url": "", "source": ""}
     book.setdefault("categories", [])
-    return {"book": book, "found": bool(meta), **db.match_for_scan(book["title"], book["authors"], i13, i10)}
+    return {"book": book, "found": bool(meta), **_scan_wishes(book, i13, i10),
+            **db.match_for_scan(book["title"], book["authors"], i13, i10)}
+
+
+def _scan_wishes(book: dict, i13: str, i10: str) -> dict:
+    """Wishes this barcode is for; an "upgrade" when it wants a format and we own the title in another edition."""
+    wishes = db.find_wishes(book["title"], book["authors"], i13, i10)
+    owns_another = bool(db.match_for_scan(book["title"], book["authors"], i13, i10)["other_editions"])
+    return {"wishes": wishes, "upgrade": owns_another and any(w["format"] for w in wishes)}
 
 
 class ApplyIsbn(BaseModel):

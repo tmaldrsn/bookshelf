@@ -1,6 +1,7 @@
 /* Scan view: camera, photo and typed-ISBN lookups, and the scan result card. */
 import { api } from './api.js';
 import { state } from './state.js';
+import { wishBanner, wireWishButtons } from './wishlist.js';
 import { cameraMessage, stopCamera, startScanner, decodePhoto, onCameraResume } from './scanner.js';
 import { bookItem, coverHTML, ownerOptions } from './ui.js';
 import { $, $$, esc, ICON_CAMERA, store, toast, view } from './util.js';
@@ -96,7 +97,7 @@ function showScanResult(result, data, resume, target) {
       <div class="authors">${esc(b.authors)}</div>
       <div class="small muted">${esc([b.publisher, b.published_year, b.isbn13].filter(Boolean).join(' · '))}</div></div></div>`;
 
-  let html = '';
+  let html = exact.length ? '' : wishBanner(data.wishes, { upgrade: data.upgrade });
   if (exact.length) {
     html += `<div class="verdict own"><span class="mark">✓</span><div>${targetInExact ? 'Already up to date' : 'You own this'}
         <div class="sub">${esc(exact.map((e) => (e.owner || 'In library') + (e.edition ? ` · ${e.edition}` : '')).join(', '))}</div></div></div>
@@ -127,6 +128,7 @@ function showScanResult(result, data, resume, target) {
     html += `<div class="verdict none"><span class="mark">✗</span><div>Not in your library
         <div class="sub">${data.found ? 'Add it if you buy it' : `No online match for ${esc(b.isbn13)}`}</div></div></div>`;
     if (data.found) html += bookCard;
+    if (b.title) html += `<button class="btn block" style="margin-bottom:10px" data-wish-add="${esc(b.title)}">Add to wishlist instead</button>`;
   }
   if (data.other_editions.length) {
     html += `<div class="warnbox" style="margin-bottom:10px">You own a different edition:
@@ -192,6 +194,7 @@ function showScanResult(result, data, resume, target) {
       } catch (e) { toast(e.message, true); $('#applyChecked').disabled = false; }
     };
   };
+  wireWishButtons(result, resume, { authors: b.authors, isbn13: b.isbn13, cover_url: b.cover_url });
   $$('[data-apply]', result).forEach((btn) => { btn.onclick = () => review(btn.dataset.apply, btn); });
   $$('[data-refresh]', result).forEach((btn) => { btn.onclick = () => review(btn.dataset.refresh, btn); });
 

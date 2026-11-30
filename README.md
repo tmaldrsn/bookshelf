@@ -94,10 +94,6 @@ the page's title. Long-press the home-screen icon for the Scan and Search shortc
 | `BOOKSHELF_DATA_DIR` | Where the database and covers live (default `./data`) |
 | `GOOGLE_BOOKS_API_KEY` | Optional; Google Books throttles anonymous use, Open Library is the fallback |
 
-## Backup
-
-Copy the `data/` folder.
-
 ## Layout
 
 - `app/main.py`: FastAPI routes
@@ -109,6 +105,9 @@ Copy the `data/` folder.
 
 ## Backups
 
+The whole library is the `data/` folder (database, covers). Back it up with the command below rather than copying
+the live files: the backup is a consistent snapshot and is checked before it is kept.
+
 ```bash
 uv run python -m app.backup                      # zip of the database + covers + imports, keeps newest 14
 powershell -ExecutionPolicy Bypass -File scripts\install-backup.ps1   # run it daily at 02:00 (add -Time 21:30 to change)
@@ -116,3 +115,6 @@ uv run python -m app.backup --restore <file.zip> # restore (stop the app first)
 ```
 
 Backups go to `data/backups/` unless `BOOKSHELF_BACKUP_DIR` is set in `.env`; point it at another drive or a cloud-synced folder so a disk failure doesn't take the backups with it.
+
+The home screen shows "Last backup 2 days ago" and warns when the newest good backup is more than 3 days old, or when the
+last attempt failed (the app reads `data/backup-status.json`, which the backup command writes).

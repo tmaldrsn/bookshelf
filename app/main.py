@@ -7,6 +7,7 @@ import csv
 import io
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
@@ -23,7 +24,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, ConfigDict, Field, field_validator  # noqa: E402
 from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
 
-from . import db, lookup  # noqa: E402
+from . import backup, db, lookup  # noqa: E402
 from . import releases as releases_mod  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -31,7 +32,27 @@ OWNERS = [o.strip() for o in os.environ.get("BOOKSHELF_OWNERS", "Me,Spouse,Share
 FORMATS = ["Hardcover", "Paperback", "Mass market", "Box set", "Ebook", "Audiobook"]
 MAX_UPLOAD = 25 * 1024 * 1024
 
+def setup_logging() -> Path:
+    """A rotating log in data/logs/ (1 MB x 3): the autostarted app has no window to print to (B58)."""
+    import logging
+    from logging.handlers import RotatingFileHandler
+
+    log_dir = db.DATA_DIR / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    path = log_dir / "bookshelf.log"
+    logger = logging.getLogger("bookshelf")
+    logger.setLevel(logging.INFO)
+    if not any(isinstance(h, RotatingFileHandler) and h.baseFilename == str(path) for h in logger.handlers):
+        handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(handler)
+    return path
+
+
 db.init()
+LOG_PATH = setup_logging()
+
+
 class ErrorOut(BaseModel):
     """Every error from the API has this one shape."""
     detail: str
@@ -83,6 +104,16 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Bookshelf", lifespan=lifespan, responses=ERROR_RESPONSES)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception):
+    """Anything we did not plan for: write it to the log, tell the client plainly."""
+    import logging
+
+    logging.getLogger("bookshelf").exception("unhandled error on %s %s", request.method, request.url.path)
+    detail = "Something went wrong on the server. It was written to the log."
+    return JSONResponse({"detail": detail, "code": "server_error"}, 500)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -216,7 +247,7 @@ def config():
     stats = {k: list(v) if isinstance(v, list) else v for k, v in db.summary().items()}
     stats["owners"] = list(dict.fromkeys([*OWNERS, *stats["owners"]]))
     year = date.today().year
-    return {"formats": FORMATS, "conditions": db.CONDITIONS, "wishes": len(db.list_wishes()),
+    return {"formats": FORMATS, "conditions": db.CONDITIONS, "wishes": len(db.list_wishes()), "backup": backup.status(),
             "releases": len(db.list_releases()), "lent": len(db.lent_out()), "goal": db.yearly_goal(), "year": year,
             "read_this_year": db.read_in_year(year), **stats}
 
@@ -357,6 +388,35 @@ def wish_release(release_id: int):
     if not rel:
         raise HTTPException(404, "Suggestion not found")
     return db.add_wish({"title": rel["title"], "authors": rel["author"], "cover_url": rel["cover_url"]})
+
+
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("bookshelf")
+    except PackageNotFoundError:
+        return "dev"
+
+
+STARTED_AT = time.time()
+
+
+@app.get("/api/health")
+def health():
+    """For a quick check (or a monitor): is the database readable, when was the last backup, which version."""
+    try:
+        books = db.count_books()
+        db_state = "ok"
+    except Exception as e:  # noqa: BLE001 - this endpoint exists to report exactly this
+        books, db_state = None, f"error: {e}"
+    return {"ok": db_state == "ok", "database": db_state, "books": books, "backup": backup.status(),
+            "version": _version(), "uptime_seconds": int(time.time() - STARTED_AT)}
+
+
+@app.get("/api/backup-status")
+def backup_status():
+    return backup.status()
 
 
 @app.get("/api/stats")
@@ -708,8 +768,11 @@ def spa(path: str):
 
 
 def run() -> None:
+    import logging
+
     import uvicorn
 
     host = os.environ.get("BOOKSHELF_HOST", "127.0.0.1")
     port = int(os.environ.get("BOOKSHELF_PORT", "8765"))
+    logging.getLogger("bookshelf").info("starting on %s:%s (data: %s)", host, port, db.DATA_DIR)
     uvicorn.run("app.main:app", host=host, port=port)

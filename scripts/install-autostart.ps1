@@ -15,7 +15,7 @@ $projectDir = Split-Path -Parent $PSScriptRoot
 $uv = (Get-Command uv -ErrorAction Stop).Source
 
 $action = New-ScheduledTaskAction -Execute "powershell.exe" `
-    -Argument "-NoProfile -WindowStyle Hidden -Command `"Set-Location '$projectDir'; & '$uv' run bookshelf`""
+    -Argument "-NoProfile -WindowStyle Hidden -Command `"Set-Location '$projectDir'; New-Item -ItemType Directory -Force 'data\logs' | Out-Null; & '$uv' run bookshelf *>> 'data\logs\console.log'`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) `

@@ -61,6 +61,13 @@ export function renderSearch(_m, params) {
 
 const RECENT_MAX = 6;
 
+function agoText(days) {
+  if (days == null) return 'never';
+  if (days < 1) return 'today';
+  const d = Math.floor(days);
+  return d === 1 ? 'yesterday' : `${d} days ago`;
+}
+
 function recentSearches() {
   try { return JSON.parse(store('recent') || '[]').filter((x) => typeof x === 'string'); } catch { return []; }
 }
@@ -135,6 +142,14 @@ async function showHome(results, current = () => true) {
           <div class="meta"><div class="title">${esc(r.title)}</div><div class="authors">${esc(r.author)}${r.year ? ` · ${esc(r.year)}` : ''}</div></div></div>
         <div class="actions"><button class="btn primary" data-rel-wish="${r.id}">Add to wishlist</button>
           <button class="btn" data-rel-dismiss="${r.id}">Dismiss</button></div></div>`).join('')}</div>` : '';
+  const bk = CONFIG.backup;
+  const bkText = !bk ? '' : bk.state === 'ok' ? `Last backup ${agoText(bk.age_days)}`
+    : bk.state === 'never' ? 'No backup yet' : bk.state === 'failed' ? `The last backup failed: ${bk.message}`
+      : `Last backup ${agoText(bk.age_days)}`;
+  const backupHTML = bk && bk.state !== 'ok'
+    ? `<div class="verdict maybe" role="alert"><span class="mark">!</span><div>${esc(bkText)}
+        <div class="sub">Your library is only as safe as its newest backup. See Backups in the README.</div></div></div>` : '';
+  const backupLine = bk && bk.state === 'ok' ? `<p class="small muted">${esc(bkText)}</p>` : '';
   const recents = recentSearches();
   const recentHTML = recents.length
     ? `<h2>Recent searches</h2><div class="recents">${recents.map((r) => `<button class="chipbtn" data-recent="${esc(r)}">${esc(r)}</button>`).join('')}
@@ -143,7 +158,7 @@ async function showHome(results, current = () => true) {
     ? `<a class="card goalcard" href="#/stats"><div><strong>${CONFIG.read_this_year} of ${CONFIG.goal}</strong> books read in ${CONFIG.year}</div>
          <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${CONFIG.goal}" aria-valuenow="${Math.min(CONFIG.read_this_year, CONFIG.goal)}"
               aria-label="Reading goal"><span style="width:${Math.min(100, Math.round((100 * CONFIG.read_this_year) / CONFIG.goal))}%"></span></div></a>` : '';
-  results.innerHTML = `${nudge}${goalHTML}${lentHTML}${releasesHTML}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
+  results.innerHTML = `${backupHTML}${nudge}${goalHTML}${lentHTML}${releasesHTML}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>${backupLine}
     <h2>Recently added</h2><div class="list">${recent.map(bookItem).join('')}</div>`;
 }
 

@@ -650,3 +650,15 @@ def test_batch_scan_queue_review_and_save(browser, server, add, lookups):
     sync_api.expect(pg.locator("#toast")).to_contain_text("1 added, 1 updated")
     pg.goto(f"{server}/#/library")
     sync_api.expect(pg.locator("#gridItems a")).to_have_count(2)   # Dune (updated, not duplicated) and The Hobbit
+
+
+def test_home_warns_when_there_is_no_backup_and_shows_the_age_when_there_is(browser, server, add, tmp_path):
+    add("Dune")
+    pg = open_page(browser, server)
+    sync_api.expect(pg.locator("[role=alert]")).to_contain_text("No backup yet")
+    from app import backup
+
+    backup.create_backup(tmp_path / "bk", keep=3)
+    pg = open_page(browser, server)
+    sync_api.expect(pg.locator("p.small.muted", has_text="Last backup today")).to_be_visible()
+    assert pg.locator("[role=alert]").count() == 0

@@ -12,11 +12,13 @@ Destination defaults to $BOOKSHELF_BACKUP_DIR, else data/backups.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
 import sqlite3
 import sys
 import tempfile
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +32,55 @@ from app import db  # noqa: E402  (after load_dotenv so BOOKSHELF_DATA_DIR is ho
 
 PREFIX = "bookshelf-backup-"
 DIRS = ("covers", "imports")
+
+
+STALE_AFTER_DAYS = 3   # the app warns when the last good backup is older than this
+
+
+def _status_file() -> Path:
+    return db.DATA_DIR / "backup-status.json"
+
+
+def record_status(ok: bool, message: str = "", file: str = "") -> None:
+    """Remember how the last backup went, so the app can show it (B57)."""
+    try:
+        db.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        try:   # a failure must not forget when the last good backup was
+            before = json.loads(_status_file().read_text(encoding="utf-8"))
+            last_ok = before["at"] if before.get("ok") else before.get("last_ok", 0)
+        except (OSError, ValueError, KeyError):
+            last_ok = 0
+        _status_file().write_text(
+            json.dumps({"ok": ok, "at": now, "last_ok": now if ok else last_ok, "message": message, "file": file}),
+            encoding="utf-8")
+    except OSError:
+        pass   # a status note is never worth failing a backup over
+
+
+def status() -> dict:
+    """{state: ok | stale | failed | never, age_days, at, message}. Never raises."""
+    last_ok, failed_at, message = 0.0, 0.0, ""
+    try:
+        info = json.loads(_status_file().read_text(encoding="utf-8"))
+        if info.get("ok"):
+            last_ok = float(info["at"])
+        else:
+            failed_at, message = float(info["at"]), info.get("message") or ""
+            last_ok = float(info.get("last_ok") or 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:   # backups made before the status file existed (or by hand) still count
+        last_ok = max([last_ok, *(f.stat().st_mtime for f in default_dest().glob(f"{PREFIX}*.zip"))])
+    except OSError:
+        pass
+    now = time.time()
+    age = (now - last_ok) / 86400 if last_ok else None
+    if failed_at > last_ok:
+        return {"state": "failed", "at": failed_at, "age_days": age, "message": message or "The last backup failed"}
+    if not last_ok:
+        return {"state": "never", "at": None, "age_days": None, "message": "No backup yet"}
+    return {"state": "stale" if age > STALE_AFTER_DAYS else "ok", "at": last_ok, "age_days": age, "message": ""}
 
 
 def default_dest() -> Path:
@@ -103,6 +154,7 @@ def create_backup(dest: Path, keep: int) -> Path:
 
     for old in sorted(dest.glob(f"{PREFIX}*.zip"))[:-keep] if keep > 0 else []:
         old.unlink()
+    record_status(True, file=out.name)
     return out
 
 
@@ -152,7 +204,11 @@ def main() -> None:
     if args.restore:
         restore(args.restore)
         return
-    out = create_backup(args.dest or default_dest(), args.keep)
+    try:
+        out = create_backup(args.dest or default_dest(), args.keep)
+    except Exception as e:
+        record_status(False, message=str(e))
+        raise
     print(f"Backup written: {out} ({out.stat().st_size / 1024:.0f} KB)")
 
 

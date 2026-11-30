@@ -98,6 +98,10 @@ function showScanResult(result, data, resume, target) {
       <div class="small muted">${esc([b.publisher, b.published_year, b.isbn13].filter(Boolean).join(' · '))}</div></div></div>`;
 
   let html = exact.length ? '' : wishBanner(data.wishes, { upgrade: data.upgrade });
+  if (data.series) {
+    const sr = data.series;
+    html += `<div class="warnbox" style="margin-bottom:10px">Part of <a href="#/series/${encodeURIComponent(sr.name)}">${esc(sr.name)}</a>: you own ${esc(sr.owned_text || 'none yet')}${sr.this ? `, this is #${esc(sr.this)}` : ''}${sr.total ? ` of ${sr.total}` : ''}.</div>`;
+  }
   if (exact.length) {
     html += `<div class="verdict own"><span class="mark">✓</span><div>${targetInExact ? 'Already up to date' : 'You own this'}
         <div class="sub">${esc(exact.map((e) => (e.owner || 'In library') + (e.edition ? ` · ${e.edition}` : '')).join(', '))}</div></div></div>

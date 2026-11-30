@@ -570,3 +570,28 @@ def test_lend_a_book_shows_on_home_and_return_it(browser, server, add):
     pg.goto(f"{server}/#/book/{book['id']}")
     pg.click("#returnBtn")
     sync_api.expect(pg.locator(".loancard")).to_have_count(0)
+
+
+def test_surprise_me_opens_an_unread_book(browser, server, add):
+    add("Read one", read_at="2025-01-01")
+    add("Unread one")
+    pg = open_page(browser, f"{server}/#/library")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(2)
+    pg.click("#surprise")
+    sync_api.expect(pg.locator("h1")).to_have_text("Unread one")
+
+
+def test_series_page_from_the_book_page(browser, server, add):
+    book = add("Book 1", authors="Ann Author", series="Saga", series_number="1")
+    add("Book 2", series="Saga", series_number="2")
+    pg = open_page(browser, f"{server}/#/book/{book['id']}")
+    sync_api.expect(pg.locator("h1")).to_have_text("Book 1")
+    pg.click("a[href^='#/series/']")
+    sync_api.expect(pg.locator("h1")).to_have_text("Saga")
+    pg.fill("#total", "4")
+    pg.click("#totalForm button")
+    sync_api.expect(pg.locator(".card")).to_contain_text("You own 2 of 4")
+    sync_api.expect(pg.locator(".card")).to_contain_text("Missing: #3, #4")
+    pg.goto(f"{server}/#/book/{book['id']}")
+    pg.click("a[href^='#/library?q=Ann']")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(1)

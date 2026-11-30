@@ -143,3 +143,16 @@ def test_library_text_format_and_cover_filters(client, add):
     assert ask(format="Hardcover")[1] == "2"
     assert ask(no_cover="true") == (["Dune", "Dune Messiah"], "2")
     assert ask(q="50%_") == ([], "0")   # wildcard characters are literal
+
+
+def test_random_unread_respects_filters(client, add):
+    add("Read one", owner="Me", page_count=200, read_at="2025-01-01")
+    add("Short unread", owner="Me", page_count=150, format="Paperback", tags="scifi")
+    add("Long unread", owner="Spouse", page_count=800)
+    for _ in range(10):   # the read book is never picked
+        assert client.get("/api/random").json()["title"] != "Read one"
+    assert client.get("/api/random", params={"owner": "Spouse"}).json()["title"] == "Long unread"
+    assert client.get("/api/random", params={"max_pages": 299}).json()["title"] == "Short unread"
+    assert client.get("/api/random", params={"min_pages": 501}).json()["title"] == "Long unread"
+    assert client.get("/api/random", params={"format": "Paperback", "tag": "scifi"}).json()["title"] == "Short unread"
+    assert client.get("/api/random", params={"tag": "nothing"}).status_code == 404

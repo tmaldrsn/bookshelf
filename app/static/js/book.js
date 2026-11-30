@@ -6,6 +6,12 @@ import { $, esc, filePicker, localDate, shrink, toast, todayISO, view } from './
 
 // ---------- Book detail ----------
 
+/** Each author name is a link to everything owned by them. */
+function authorLinks(authors) {
+  return (authors || '').split(/\s*(?:,|&|;|\band\b)\s*/).filter(Boolean)
+    .map((a) => `<a href="#/library?q=${encodeURIComponent(a)}">${esc(a)}</a>`).join(', ');
+}
+
 function loanCard(b) {
   if (b.loan) {
     const l = b.loan;
@@ -49,14 +55,14 @@ export async function renderBook(m, _params, root = view) {
       <div>
         <h1>${esc(b.title)}</h1>
         ${b.subtitle ? `<p class="muted">${esc(b.subtitle)}</p>` : ''}
-        <p><strong>${esc(b.authors)}</strong></p>
+        <p><strong>${authorLinks(b.authors)}</strong></p>
         <div>${chips(b)}</div>
         <div style="margin-top:4px">${b.tags.map((t) => `<span class="chip">#${esc(t)}</span>`).join('')}</div>
       </div>
     </div>
     <div class="card"><dl class="facts">
       ${fact('Edition', b.edition)}
-      ${fact('Series', [b.series, b.series_number && `#${b.series_number}`].filter(Boolean).join(' '))}
+      ${b.series ? `<dt>Series</dt><dd><a href="#/series/${encodeURIComponent(b.series)}">${esc([b.series, b.series_number && `#${b.series_number}`].filter(Boolean).join(' '))}</a></dd>` : ''}
       ${fact('Owner', b.owner)}
       ${fact('Format', b.format)}
       ${fact('Publisher', b.publisher)}

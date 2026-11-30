@@ -90,6 +90,12 @@ CREATE TABLE IF NOT EXISTS loans (
 );
 CREATE INDEX IF NOT EXISTS idx_loans_book ON loans(book_id);
 
+-- How many books a series has, when someone knows (B32). Keyed by the normalised series name.
+CREATE TABLE IF NOT EXISTS series_info (
+    key   TEXT PRIMARY KEY,
+    total INTEGER NOT NULL
+);
+
 -- Small key/value settings, such as the yearly reading goal (B35).
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -433,8 +439,14 @@ SORTS = {
 
 def _filters(owner: str, tag: str, location: str, missing_isbn: bool, read: str, q: str = "",
              format: str = "", no_cover: bool = False, signed: bool = False, first_printing: bool = False,
-             condition: str = "") -> tuple[str, list]:  # noqa: A002 - mirrors the API name
+             condition: str = "", min_pages: int = 0, max_pages: int = 0) -> tuple[str, list]:  # noqa: A002
     where, args = [], []
+    if min_pages:
+        where.append("page_count >= ?")
+        args.append(min_pages)
+    if max_pages:
+        where.append("page_count > 0 AND page_count <= ?")
+        args.append(max_pages)
     if signed:
         where.append("signed = 1")
     if first_printing:
@@ -474,9 +486,10 @@ def _filters(owner: str, tag: str, location: str, missing_isbn: bool, read: str,
 def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
                limit: int = 500, offset: int = 0, missing_isbn: bool = False,
                read: str = "", q: str = "", format: str = "", no_cover: bool = False,  # noqa: A002
-               signed: bool = False, first_printing: bool = False, condition: str = "") -> list[dict]:
+               signed: bool = False, first_printing: bool = False, condition: str = "", min_pages: int = 0,
+               max_pages: int = 0) -> list[dict]:
     clause, args = _filters(owner, tag, location, missing_isbn, read, q, format, no_cover, signed, first_printing,
-                            condition)
+                            condition, min_pages, max_pages)
     sql = f"SELECT * FROM books{clause} ORDER BY {SORTS.get(sort, SORTS['recent'])} LIMIT ? OFFSET ?"
     with connect() as conn:
         return [row_to_dict(r) for r in conn.execute(sql, [*args, limit, offset])]
@@ -484,10 +497,11 @@ def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "
 
 def count_books(owner: str = "", tag: str = "", location: str = "", missing_isbn: bool = False,
                 read: str = "", q: str = "", format: str = "", no_cover: bool = False,  # noqa: A002
-                signed: bool = False, first_printing: bool = False, condition: str = "") -> int:
+                signed: bool = False, first_printing: bool = False, condition: str = "", min_pages: int = 0,
+                max_pages: int = 0) -> int:
     """Number of books matching the same filters as list_books (no filters = whole library)."""
     clause, args = _filters(owner, tag, location, missing_isbn, read, q, format, no_cover, signed, first_printing,
-                            condition)
+                            condition, min_pages, max_pages)
     with connect() as conn:
         return conn.execute(f"SELECT COUNT(*) FROM books{clause}", args).fetchone()[0]
 
@@ -724,6 +738,69 @@ def lent_out() -> list[dict]:
 def borrowers() -> list[str]:
     with connect() as conn:
         return [r[0] for r in conn.execute("SELECT DISTINCT borrower FROM loans ORDER BY borrower COLLATE NOCASE")]
+
+
+def random_unread(owner: str = "", tag: str = "", format: str = "", min_pages: int = 0,  # noqa: A002
+                  max_pages: int = 0) -> dict | None:
+    """One unread book, picked at random, from those that match (B33)."""
+    clause, args = _filters(owner, tag, "", False, "unread", "", format, False, False, False, "", min_pages, max_pages)
+    with connect() as conn:
+        row = conn.execute(f"SELECT * FROM books{clause} ORDER BY RANDOM() LIMIT 1", args).fetchone()
+    return row_to_dict(row) if row else None
+
+
+def _series_key(name: str) -> str:
+    return " ".join(_tokens(name))
+
+
+def _number(text: str) -> float | None:
+    m = re.search(r"\d+(?:\.\d+)?", text or "")
+    return float(m.group()) if m else None
+
+
+def _ranges(numbers: list[int]) -> str:
+    """[1, 2, 3, 5] -> "#1–#3, #5"."""
+    out, run = [], []
+    for n in sorted(set(numbers)):
+        if run and n == run[-1] + 1:
+            run.append(n)
+            continue
+        if run:
+            out.append(run)
+        run = [n]
+    if run:
+        out.append(run)
+    return ", ".join(f"#{r[0]}" if len(r) == 1 else f"#{r[0]}–#{r[-1]}" for r in out)
+
+
+def series_summary(name: str) -> dict | None:
+    """Everything owned in one series, ordered, with "You own 3 of 7" and the missing numbers."""
+    key = _series_key(name)
+    if not key:
+        return None
+    with connect() as conn:
+        rows = [r for r in conn.execute("SELECT * FROM books WHERE series != '' ORDER BY sort_series, id")
+                if _series_key(r["series"]) == key]
+        total_row = conn.execute("SELECT total FROM series_info WHERE key = ?", (key,)).fetchone()
+    if not rows:
+        return None
+    books = [row_to_dict(r) for r in rows]
+    owned = sorted({int(n) for b in books if (n := _number(b["series_number"])) is not None and n == int(n)})
+    total = total_row["total"] if total_row else 0
+    return {
+        "name": books[0]["series"], "books": books, "owned_numbers": owned, "owned_text": _ranges(owned),
+        "total": total, "owned_count": len({b["id"] for b in books}),
+        "missing": [n for n in range(1, total + 1) if n not in owned] if total else [],
+    }
+
+
+def set_series_total(name: str, total: int) -> None:
+    key = _series_key(name)
+    with connect() as conn:
+        if total > 0:
+            conn.execute("INSERT OR REPLACE INTO series_info (key, total) VALUES (?, ?)", (key, total))
+        else:
+            conn.execute("DELETE FROM series_info WHERE key = ?", (key,))
 
 
 def count_missing_isbn() -> int:

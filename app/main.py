@@ -202,6 +202,27 @@ async def buy_wish(wish_id: int, body: BuyIn | None = None):
     return book
 
 
+@app.get("/api/series")
+def series(name: str):
+    found = db.series_summary(name)
+    if not found:
+        raise HTTPException(404, "No such series")
+    return found
+
+
+class SeriesTotal(BaseModel):
+    name: str
+    total: int = Field(ge=0, le=1000)
+
+
+@app.put("/api/series")
+def set_series(body: SeriesTotal):
+    if not db.series_summary(body.name):
+        raise HTTPException(404, "No such series")
+    db.set_series_total(body.name, body.total)
+    return db.series_summary(body.name)
+
+
 @app.get("/api/stats")
 def stats():
     return {**db.stats(), "this_year": date.today().year}
@@ -247,13 +268,24 @@ def duplicates(title: str = "", authors: str = "", isbn13: str = "", isbn10: str
 def list_books(response: Response, owner: str = "", tag: str = "", location: str = "", sort: str = "recent",
                limit: int = 500, offset: int = 0, missing_isbn: bool = False, read: str = "", q: str = "",
                format: str = "", no_cover: bool = False,  # noqa: A002 - query parameter name
-               signed: bool = False, first_printing: bool = False, condition: str = ""):
+               signed: bool = False, first_printing: bool = False, condition: str = "", min_pages: int = 0,
+               max_pages: int = 0):
     """One page of books. The real number of matches (not just this page) is in X-Total-Count."""
     response.headers["X-Total-Count"] = str(
         db.count_books(owner, tag, location, missing_isbn, read, q, format, no_cover, signed, first_printing,
-                       condition))
+                       condition, min_pages, max_pages))
     return db.list_books(owner, tag, location, sort, max(1, min(limit, 2000)), max(0, offset), missing_isbn, read,
-                         q, format, no_cover, signed, first_printing, condition)
+                         q, format, no_cover, signed, first_printing, condition, min_pages, max_pages)
+
+
+@app.get("/api/random")
+def random_book(owner: str = "", tag: str = "", format: str = "",  # noqa: A002 - query parameter name
+                min_pages: int = 0, max_pages: int = 0):
+    """What should I read next? An unread book you own, optionally narrowed down."""
+    book = db.random_unread(owner, tag, format, min_pages, max_pages)
+    if not book:
+        raise HTTPException(404, "No unread book matches")
+    return book
 
 
 @app.post("/api/books", status_code=201)
@@ -377,13 +409,23 @@ async def by_isbn(isbn: str):
                 "isbn13": i13, "isbn10": i10, "publisher": o["publisher"], "published_year": o["published_year"],
                 "page_count": o["page_count"], "description": o["description"], "cover_url": o["cover_url"],
                 "source": "Your library"}
-        return {"book": book, "found": True, **_scan_wishes(book, i13, i10),
-                **db.match_for_scan(o["title"], o["authors"], i13, i10)}
+        match = db.match_for_scan(o["title"], o["authors"], i13, i10)
+        return {"book": book, "found": True, **_scan_wishes(book, i13, i10), **_scan_series(match), **match}
     meta = await lookup.lookup_isbn(clean)
     book = meta or {"title": "", "authors": "", "isbn13": i13, "isbn10": i10, "cover_url": "", "source": ""}
     book.setdefault("categories", [])
-    return {"book": book, "found": bool(meta), **_scan_wishes(book, i13, i10),
-            **db.match_for_scan(book["title"], book["authors"], i13, i10)}
+    match = db.match_for_scan(book["title"], book["authors"], i13, i10)
+    return {"book": book, "found": bool(meta), **_scan_wishes(book, i13, i10), **_scan_series(match), **match}
+
+
+def _scan_series(match: dict, number_hint: str = "") -> dict:
+    """If the scanned book is (or may be) a record in a series, say what we own of it: "you own #1–#3, this is #4"."""
+    owned = (match["exact"] or match["candidates"] or [None])[0]
+    if not owned or not owned.get("series"):
+        return {"series": None}
+    info = db.series_summary(owned["series"])
+    return {"series": {"name": info["name"], "owned_text": info["owned_text"], "total": info["total"],
+                       "this": owned["series_number"]}} if info else {"series": None}
 
 
 def _scan_wishes(book: dict, i13: str, i10: str) -> dict:

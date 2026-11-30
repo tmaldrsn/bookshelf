@@ -1,13 +1,14 @@
 /* Library view: filters live in the hash (so Back restores them), a Filters sheet keeps the row tidy on a phone,
    and the books can be shown as a grid, a list or a shelf of small covers. */
-import { apiList } from './api.js';
+import { api, apiList } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
 import { bookItem, coverHTML, errorHTML } from './ui.js';
-import { $, $$, applyTheme, debounce, esc, store, view } from './util.js';
+import { $, $$, applyTheme, debounce, esc, store, toast, view } from './util.js';
 
-const DEFAULTS = { owner: '', tag: '', sort: 'recent', missing: false, read: '', q: '', format: '', nocover: false, signed: false, first: false, condition: '', view: 'grid' };
+const DEFAULTS = { owner: '', tag: '', sort: 'recent', missing: false, read: '', q: '', format: '', nocover: false, signed: false, first: false, condition: '', len: '', view: 'grid' };
 const VIEWS = { grid: 'Grid', list: 'List', shelf: 'Shelf' };
 const PAGE = 100;
+const pageRange = (len) => ({ short: { max_pages: 299 }, medium: { min_pages: 300, max_pages: 500 }, long: { min_pages: 501 } }[len] || {});
 
 /** The hash that reproduces these filters. Only what differs from the defaults is written. */
 export function libraryHash(s) {
@@ -31,7 +32,7 @@ function readParams(params) {
   return s;
 }
 
-const activeCount = (s) => ['tag', 'format', 'read'].filter((k) => s[k]).length + (s.missing ? 1 : 0) + (s.nocover ? 1 : 0) + (s.signed ? 1 : 0) + (s.first ? 1 : 0) + (s.condition ? 1 : 0)
+const activeCount = (s) => ['tag', 'format', 'read'].filter((k) => s[k]).length + (s.missing ? 1 : 0) + (s.nocover ? 1 : 0) + (s.signed ? 1 : 0) + (s.first ? 1 : 0) + (s.condition ? 1 : 0) + (s.len ? 1 : 0)
   + (s.sort !== 'recent' ? 1 : 0);
 
 export async function renderLibrary(_m, params) {
@@ -54,6 +55,7 @@ export async function renderLibrary(_m, params) {
       <button class="btn" id="openSheet" aria-haspopup="dialog" style="flex:none">Filters<span class="badge" id="fcount"></span></button>
       <button class="btn" id="viewBtn" style="flex:none" aria-label="Change view"></button>
     </div>
+    <button class="btn block" id="surprise" style="margin-bottom:10px">Surprise me: pick an unread book</button>
     <div class="filters" id="ownerFilters" role="group" aria-label="Owner">
       <button data-owner="" aria-pressed="${!s.owner}" class="${s.owner ? '' : 'on'}">Everyone</button>
       ${CONFIG.owners.map((o) => `<button data-owner="${esc(o)}" aria-pressed="${s.owner === o}" class="${s.owner === o ? 'on' : ''}">${esc(o)}</button>`).join('')}
@@ -72,6 +74,8 @@ export async function renderLibrary(_m, params) {
         <label class="sf">Format<select id="format">${options(CONFIG.formats, s.format, 'Any format')}</select></label>
         <label class="sf">Read
           <select id="read"><option value="">Any</option><option value="read">Read</option><option value="unread">Unread</option></select></label>
+        <label class="sf">Length<select id="len"><option value="">Any length</option><option value="short">Short (under 300 pages)</option>
+          <option value="medium">Medium (300 to 500)</option><option value="long">Long (over 500)</option></select></label>
         <label class="sf">Condition<select id="condition">${options(CONFIG.conditions, s.condition, 'Any condition')}</select></label>
         <label class="check"><input type="checkbox" id="signed"> Signed</label>
         <label class="check"><input type="checkbox" id="first"> First printing</label>
@@ -97,6 +101,7 @@ export async function renderLibrary(_m, params) {
   $('#missing').checked = s.missing;
   $('#nocover').checked = s.nocover;
   $('#signed').checked = s.signed;
+  $('#len').value = s.len;
   $('#first').checked = s.first;
 
   // The tapped cover gets a name so the browser can animate it into the book page.
@@ -128,7 +133,7 @@ export async function renderLibrary(_m, params) {
     sync();
     const qs = (offset, limit) => new URLSearchParams({
       owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read, q: s.q, format: s.format,
-      no_cover: s.nocover, signed: s.signed, first_printing: s.first, condition: s.condition, limit, offset,
+      no_cover: s.nocover, ...pageRange(s.len), signed: s.signed, first_printing: s.first, condition: s.condition, limit, offset,
     });
     let first;
     try { first = await apiList(`/api/books?${qs(0, Math.max(PAGE, restoreTo?.loaded || 0))}`); } catch (e) {
@@ -188,6 +193,14 @@ export async function renderLibrary(_m, params) {
   bind('#signed', 'signed', (el) => el.checked);
   bind('#first', 'first', (el) => el.checked);
   bind('#condition', 'condition');
+  bind('#len', 'len');
+  $('#surprise').onclick = async () => {
+    const p = new URLSearchParams({ owner: s.owner, tag: s.tag, format: s.format, ...pageRange(s.len) });
+    try {
+      const book = await api(`/api/random?${p}`);
+      location.hash = `#/book/${book.id}`;
+    } catch (e) { toast(e.message === 'No unread book matches' ? 'No unread book matches these filters' : e.message, true); }
+  };
   $('#viewBtn').onclick = () => {
     const order = Object.keys(VIEWS);
     s.view = order[(order.indexOf(s.view) + 1) % order.length];
@@ -207,7 +220,7 @@ export async function renderLibrary(_m, params) {
     Object.assign(s, { ...DEFAULTS, owner: s.owner, q: s.q, view: s.view });
     $('#sort').value = 'recent'; $('#tag').value = ''; $('#format').value = ''; $('#read').value = '';
     $('#missing').checked = false; $('#nocover').checked = false;
-    $('#signed').checked = false; $('#first').checked = false; $('#condition').value = '';
+    $('#signed').checked = false; $('#first').checked = false; $('#condition').value = ''; $('#len').value = '';
     load();
   };
   load(restore);

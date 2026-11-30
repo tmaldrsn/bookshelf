@@ -65,6 +65,26 @@ powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1          
 powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1 -Remove  # uninstall
 ```
 
+## "Do we own it?" from Siri (iPhone Shortcut)
+
+`GET /api/owns?q=<title or ISBN>` answers in one plain-text line using the same rules as the search screen, for example
+`Yes, you own Dune by Frank Herbert (Sam's copy).` or `No, that is not in your library.`
+
+Build the Shortcut in the Shortcuts app:
+
+1. New Shortcut, name it **Do we own it**.
+2. **Ask for Input** (Text), prompt "Which book?" (or **Dictate Text** to speak the title).
+3. **Get Contents of URL**: `https://<your-books-hostname>/api/owns?q=` followed by the input (use the *Provided Input* variable;
+   Shortcuts encodes it for you).
+4. **Speak Text** (or **Show Result**) with *Contents of URL*.
+
+Then say "Hey Siri, Do we own it". It only works while your phone is on the tailnet, like the app itself.
+
+## Sharing into the app
+
+On Android, after installing the app to the home screen, **Share** from a bookstore page and pick Bookshelf: it opens a search for
+the page's title. Long-press the home-screen icon for the Scan and Search shortcuts.
+
 ## Configuration (`.env`)
 
 | Variable | Purpose |

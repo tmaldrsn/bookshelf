@@ -57,3 +57,14 @@ def test_manifest_launches_dark_and_theme_color_follows_the_scheme():
     assert manifest["background_color"] == "#17130f"
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert 'media="(prefers-color-scheme: dark)"' in html and 'media="(prefers-color-scheme: light)"' in html
+
+
+def test_manifest_has_shortcuts_share_target_id_scope_and_a_maskable_icon():
+    import json
+
+    m = json.loads((STATIC / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert m["id"] == "/" and m["scope"] == "/"
+    assert {s["short_name"] for s in m["shortcuts"]} == {"Scan", "Search"}
+    assert m["share_target"]["action"] == "/share"
+    maskable = [i for i in m["icons"] if i.get("purpose") == "maskable"]
+    assert maskable and (STATIC / maskable[0]["src"].removeprefix("/static/")).exists()

@@ -6,6 +6,7 @@ import asyncio
 import csv
 import io
 import os
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -15,7 +16,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile  # noqa: E402
 from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
-from fastapi.responses import FileResponse, StreamingResponse  # noqa: E402
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field, field_validator  # noqa: E402
 
@@ -221,6 +222,43 @@ def set_series(body: SeriesTotal):
         raise HTTPException(404, "No such series")
     db.set_series_total(body.name, body.total)
     return db.series_summary(body.name)
+
+
+def _owns_sentence(q: str) -> str:
+    """One plain-text line answering "do we own it?", for Siri Shortcuts and other tools (B42)."""
+    q = (q or "").strip()
+    if not q:
+        return "Tell me a title or an ISBN."
+    res = db.search(q, 3)
+
+    def name(b):
+        return f"{b['title']}" + (f" by {b['authors']}" if b["authors"] else "")
+
+    if res["owned"]:
+        b = res["owned"][0]
+        who = f" ({b['owner']}'s copy)" if b["owner"] else ""
+        more = f" and {len(res['owned']) - 1} more" if len(res["owned"]) > 1 else ""
+        return f"Yes, you own {name(b)}{who}{more}."
+    wish = f" It is on your wishlist ({res['wishes'][0]['wanted_by'] or 'someone'} wants it)." if res["wishes"] else ""
+    if res["similar"]:
+        return f"Not exactly. Did you mean {name(res['similar'][0])}?{wish}"
+    return f"No, that is not in your library.{wish}"
+
+
+@app.get("/api/owns")
+def owns(q: str = ""):
+    """Plain text, one line. Built for an iPhone Shortcut: ask for a title or ISBN, speak the answer."""
+    return Response(_owns_sentence(q), media_type="text/plain; charset=utf-8")
+
+
+@app.get("/share")
+def share(title: str = "", text: str = "", url: str = ""):
+    """Share target: a bookstore page shared to the app opens a search for its title."""
+    from urllib.parse import quote
+
+    guess = re.sub(r"https?://\S+", "", title or text).strip(" -–—|:\n")
+    guess = re.split(r"\s+(?:by|-|–|—|\|)\s+", guess, maxsplit=1)[0].strip()[:120]
+    return RedirectResponse(f"/#/?q={quote(guess)}" if guess else "/", status_code=303)
 
 
 @app.get("/api/stats")

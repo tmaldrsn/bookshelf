@@ -8,7 +8,8 @@ import { $, debounce, esc, store, view, ICON_BARCODE } from './util.js';
 
 // ---------- Search (home) ----------
 
-export function renderSearch() {
+export function renderSearch(_m, params) {
+  if (params && params.get('q')) state.q = params.get('q');
   view.innerHTML = `
     <div class="searchbox" role="search">
       <div class="field">

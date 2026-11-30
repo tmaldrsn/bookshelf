@@ -156,3 +156,23 @@ def test_random_unread_respects_filters(client, add):
     assert client.get("/api/random", params={"min_pages": 501}).json()["title"] == "Long unread"
     assert client.get("/api/random", params={"format": "Paperback", "tag": "scifi"}).json()["title"] == "Short unread"
     assert client.get("/api/random", params={"tag": "nothing"}).status_code == 404
+
+
+def test_owns_gives_a_one_line_plain_text_answer(client, add):
+    add("Dune", authors="Frank Herbert", owner="Sam", isbn13="9780441013593")
+    r = client.get("/api/owns", params={"q": "dune"})
+    assert r.headers["content-type"].startswith("text/plain")
+    assert r.text == "Yes, you own Dune by Frank Herbert (Sam's copy)."
+    assert client.get("/api/owns", params={"q": "9780441013593"}).text.startswith("Yes, you own Dune")
+    assert client.get("/api/owns", params={"q": "Emma"}).text == "No, that is not in your library."
+    assert client.get("/api/owns", params={"q": "Dun"}).text.startswith("Not exactly. Did you mean Dune")
+    assert client.get("/api/owns").text == "Tell me a title or an ISBN."
+    client.post("/api/wishes", json={"title": "Emma", "wanted_by": "Kim"})
+    assert "wishlist (Kim wants it)" in client.get("/api/owns", params={"q": "emma"}).text
+
+
+def test_share_target_redirects_to_a_search_for_the_title(client):
+    r = client.get("/share", params={"text": "The Hobbit by J.R.R. Tolkien - Big Bookstore https://shop.example/x"},
+                   follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/#/?q=The%20Hobbit"
+    assert client.get("/share", follow_redirects=False).headers["location"] == "/"

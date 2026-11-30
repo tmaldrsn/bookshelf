@@ -526,3 +526,12 @@ def test_stats_page_and_goal_card_render(browser, server, add):
     sync_api.expect(pg.locator("[role=progressbar]").first).to_be_visible()
     pg.goto(f"{server}/#/")
     sync_api.expect(pg.locator(".goalcard")).to_contain_text("1 of 5")
+
+
+def test_year_in_review_page_from_stats(browser, server, add):
+    add("Long", authors="A One", read_at="2024-02-20", page_count=900)
+    pg = open_page(browser, f"{server}/#/stats")
+    sync_api.expect(pg.locator("a[href='#/year/2024']")).to_be_visible()
+    pg.click("a[href='#/year/2024']")
+    sync_api.expect(pg.locator("h1")).to_have_text("2024 in review")
+    sync_api.expect(pg.locator("body")).to_contain_text("Longest book")

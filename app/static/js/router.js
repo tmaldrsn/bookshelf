@@ -4,7 +4,7 @@ import { renderLibrary } from './library.js';
 import { renderBook } from './book.js';
 import { renderAdd, renderEdit } from './form.js';
 import { renderBarcode } from './scan.js';
-import { renderStats } from './stats.js';
+import { renderStats, renderYear } from './stats.js';
 import { stopCamera } from './scanner.js';
 import { state } from './state.js';
 import { $, $$ } from './util.js';
@@ -15,6 +15,7 @@ const routes = [
   [/^#\/scan$/, renderBarcode, 'scan'],
   [/^#\/add$/, renderAdd, 'add'],
   [/^#\/stats$/, renderStats, 'library'],
+  [/^#\/year\/(\d{4})$/, renderYear, 'library'],
   [/^#\/book\/(\d+)\/edit$/, renderEdit, 'library'],
   [/^#\/book\/(\d+)$/, renderBook, 'library'],
 ];

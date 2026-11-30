@@ -373,3 +373,5 @@ h1, h2, .item .title, .grid .gt { font-family: var(--display); }
 .statrow { display: grid; grid-template-columns: minmax(70px, 30%) 1fr 36px; gap: 8px; align-items: center; padding: 4px 0; font-size: .9rem; }
 .statrow .bar { margin: 0; }
 .statrow .n { text-align: right; color: var(--muted); }
+.bigstat { text-align: center; }
+.bignum { font-family: var(--display); font-size: 2rem; font-weight: 700; color: var(--accent); }

@@ -534,6 +534,35 @@ def stats() -> dict:
     }
 
 
+def year_review(year: int) -> dict:
+    """What happened in one calendar year: books read, added to the library and bought (B36)."""
+    y = str(year)
+    with connect() as conn:
+        read = [row_to_dict(r) for r in conn.execute(
+            "SELECT * FROM books WHERE substr(read_at, 1, 4) = ? ORDER BY read_at", (y,))]
+        added = conn.execute("SELECT COUNT(*) FROM books WHERE substr(created_at, 1, 4) = ?", (y,)).fetchone()[0]
+        bought = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(CAST(NULLIF(price, '') AS REAL)), 0) FROM books"
+            " WHERE substr(purchased_at, 1, 4) = ?", (y,)).fetchone()
+    authors: dict[str, int] = {}
+    months = [0] * 12
+    for b in read:
+        first = _first_author(b["authors"])
+        if first:
+            authors[first] = authors.get(first, 0) + 1
+        months[int(b["read_at"][5:7]) - 1] += 1
+    with_pages = [b for b in read if b["page_count"]]
+    busiest = max(range(12), key=lambda i: months[i]) if read else None
+    return {
+        "year": year, "read": len(read), "added": added, "bought": bought[0], "spent": round(bought[1], 2),
+        "pages": sum(b["page_count"] for b in with_pages),
+        "longest": max(with_pages, key=lambda b: b["page_count"]) if with_pages else None,
+        "top_authors": _top(authors, 5), "per_month": months,
+        "busiest_month": busiest + 1 if busiest is not None and months[busiest] else None,
+        "books": read,
+    }
+
+
 def count_missing_isbn() -> int:
     with connect() as conn:
         return conn.execute("SELECT COUNT(*) FROM books WHERE isbn13 = '' AND isbn10 = ''").fetchone()[0]

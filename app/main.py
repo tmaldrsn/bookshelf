@@ -153,6 +153,13 @@ def stats():
     return {**db.stats(), "this_year": date.today().year}
 
 
+@app.get("/api/year/{year}")
+def year_review(year: int):
+    if not 1000 <= year <= 9999:
+        raise HTTPException(422, "year must have four digits")
+    return db.year_review(year)
+
+
 class Goal(BaseModel):
     goal: int = Field(ge=0, le=1000)
 

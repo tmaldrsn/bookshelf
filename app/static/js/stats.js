@@ -1,7 +1,7 @@
 /* Stats page and the yearly reading goal. */
 import { api } from './api.js';
 import { CONFIG, loadConfig } from './state.js';
-import { errorHTML } from './ui.js';
+import { bookItem, errorHTML } from './ui.js';
 import { $, esc, toast, view } from './util.js';
 
 const bars = (title, rows, link) => {
@@ -39,7 +39,7 @@ export async function renderStats() {
       </form>
     </div>
     ${s.years.length ? `<h2>Read per year</h2><div class="card">${s.years.map((y) => `<div class="statrow">
-        <span>${y.year}</span><span>${y.books} book${y.books === 1 ? '' : 's'}</span>
+        <a href="#/year/${y.year}">${y.year}</a><span>${y.books} book${y.books === 1 ? '' : 's'}</span>
         <span class="n">${y.pages ? `${y.pages.toLocaleString()} pp` : ''}</span></div>`).join('')}</div>` : ''}
     ${bars('By owner', s.owners, (n) => `#/library?owner=${encodeURIComponent(n)}`)}
     ${bars('By format', s.formats, (n) => `#/library?format=${encodeURIComponent(n)}`)}
@@ -57,4 +57,33 @@ export async function renderStats() {
       renderStats();
     } catch (err) { toast(err.message, true); }
   };
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November',
+  'December'];
+
+/** A page summarising one year. */
+export async function renderYear(m) {
+  view.innerHTML = '<div class="empty"><div class="spinner"></div></div>';
+  let y;
+  try { y = await api(`/api/year/${m[1]}`); } catch (e) {
+    view.innerHTML = `<a class="back" href="#/stats">‹ Stats</a>${errorHTML(e)}`;
+    $('#retry').onclick = () => renderYear(m);
+    return;
+  }
+  const big = (n, label) => `<div class="card bigstat"><div class="bignum">${n}</div><div class="muted small">${label}</div></div>`;
+  const top = Math.max(1, ...y.per_month);
+  view.innerHTML = `
+    <a class="back" href="#/stats">‹ Stats</a>
+    <h1>${y.year} in review</h1>
+    <div class="grid2">${big(y.read, `book${y.read === 1 ? '' : 's'} read`)}${big(y.pages.toLocaleString(), 'pages read')}</div>
+    <div class="grid2">${big(y.added, 'added to the library')}${big(y.bought, `bought${y.spent ? ` (${y.spent.toFixed(2)} spent)` : ''}`)}</div>
+    ${y.longest ? `<h2>Longest book</h2><div class="list">${bookItem(y.longest)}</div><p class="small muted">${y.longest.page_count} pages</p>` : ''}
+    ${y.busiest_month ? `<p>Busiest month: <strong>${MONTHS[y.busiest_month - 1]}</strong> (${y.per_month[y.busiest_month - 1]} books).
+       Average pace: ${(y.read / 12).toFixed(1)} books a month.</p>` : ''}
+    <h2>By month</h2><div class="card">${y.per_month.map((n, i) => `<div class="statrow"><span>${MONTHS[i].slice(0, 3)}</span>
+      <div class="bar" aria-hidden="true"><span style="width:${Math.round((100 * n) / top)}%"></span></div><span class="n">${n}</span></div>`).join('')}</div>
+    ${y.top_authors.length ? `<h2>Most-read authors</h2><div class="card">${y.top_authors.map((a) => `<div class="statrow">
+      <span>${esc(a.name)}</span><span></span><span class="n">${a.count}</span></div>`).join('')}</div>` : ''}
+    ${y.books.length ? `<h2>Everything you finished</h2><div class="list">${y.books.map(bookItem).join('')}</div>` : '<p class="muted">No books marked read in this year.</p>'}`;
 }

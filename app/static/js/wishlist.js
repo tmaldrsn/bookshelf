@@ -62,6 +62,7 @@ export async function renderWishlist() {
         <div class="actions"><button class="btn primary" data-wish-buy="${w.id}">Bought it</button>
           <button class="btn" data-wish-del="${w.id}">Remove</button></div></div>`).join('')
     || '<p class="muted">Nothing on the wishlist yet. Search or scan a book you don\'t own and tap Add to wishlist.</p>'}</div>
+    <button class="btn block" id="checkReleases" style="margin-top:10px">Look for new books by authors you own</button>
     <h2>Add a wish</h2>
     <form class="form card" id="wishForm">
       <div class="field"><label for="w_title">Title *</label><input type="text" id="w_title" required></div>
@@ -87,6 +88,14 @@ export async function renderWishlist() {
         wanted_by: $('#w_by').value } });
       renderWishlist();
     } catch (err) { toast(err.message, true); }
+  };
+  $('#checkReleases').onclick = async () => {
+    $('#checkReleases').disabled = true;
+    try {
+      const { found } = await api('/api/releases/check', { method: 'POST' });
+      toast(found ? `${found} new suggestion${found === 1 ? '' : 's'} on the home screen` : 'Nothing new right now');
+    } catch (e) { toast(e.message, true); }
+    $('#checkReleases').disabled = false;
   };
   $('#shareWishes').onclick = async () => {
     const text = await (await fetch('/api/wishes/share.txt')).text();

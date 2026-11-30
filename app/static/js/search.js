@@ -126,6 +126,15 @@ async function showHome(results, current = () => true) {
     ? `<h2>Lent out</h2><div class="list">${lent.map((l) => `<a class="item" href="#/book/${l.book_id}">${coverHTML({ cover: l.cover, title: l.title })}
         <div class="meta"><div class="title">${esc(l.title)}</div><div class="authors">With ${esc(l.borrower)}</div>
         <div class="chips"><span class="chip ${l.overdue ? 'warn' : ''}">${l.days_out} day${l.days_out === 1 ? '' : 's'}${l.overdue ? ' · overdue' : ''}</span></div></div></a>`).join('')}</div>` : '';
+  let releases = [];
+  if (CONFIG.releases) { try { releases = await api('/api/releases'); } catch { /* optional */ } }
+  if (!current()) return;
+  const releasesHTML = releases.length
+    ? `<h2>New from authors you own</h2><div class="list">${releases.slice(0, 5).map((r) => `<div class="card" style="margin-bottom:10px" data-release="${r.id}">
+        <div class="item" style="padding:0">${coverHTML({ cover: r.cover_url, title: r.title })}
+          <div class="meta"><div class="title">${esc(r.title)}</div><div class="authors">${esc(r.author)}${r.year ? ` · ${esc(r.year)}` : ''}</div></div></div>
+        <div class="actions"><button class="btn primary" data-rel-wish="${r.id}">Add to wishlist</button>
+          <button class="btn" data-rel-dismiss="${r.id}">Dismiss</button></div></div>`).join('')}</div>` : '';
   const recents = recentSearches();
   const recentHTML = recents.length
     ? `<h2>Recent searches</h2><div class="recents">${recents.map((r) => `<button class="chipbtn" data-recent="${esc(r)}">${esc(r)}</button>`).join('')}
@@ -134,6 +143,21 @@ async function showHome(results, current = () => true) {
     ? `<a class="card goalcard" href="#/stats"><div><strong>${CONFIG.read_this_year} of ${CONFIG.goal}</strong> books read in ${CONFIG.year}</div>
          <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${CONFIG.goal}" aria-valuenow="${Math.min(CONFIG.read_this_year, CONFIG.goal)}"
               aria-label="Reading goal"><span style="width:${Math.min(100, Math.round((100 * CONFIG.read_this_year) / CONFIG.goal))}%"></span></div></a>` : '';
-  results.innerHTML = `${nudge}${goalHTML}${lentHTML}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
+  results.innerHTML = `${nudge}${goalHTML}${lentHTML}${releasesHTML}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
     <h2>Recently added</h2><div class="list">${recent.map(bookItem).join('')}</div>`;
 }
+
+/** Suggestion buttons on the home screen: add to the wishlist, or dismiss for good. */
+document.addEventListener('click', async (e) => {
+  const wish = e.target.closest('[data-rel-wish]');
+  const dismiss = e.target.closest('[data-rel-dismiss]');
+  const btn = wish || dismiss;
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/releases/${(wish ? btn.dataset.relWish : btn.dataset.relDismiss)}/${wish ? 'wish' : 'dismiss'}`, { method: 'POST' });
+    btn.closest('[data-release]')?.remove();
+    CONFIG.releases = Math.max(0, CONFIG.releases - 1);
+    if (wish) CONFIG.wishes += 1;
+  } catch (err) { btn.disabled = false; }
+});

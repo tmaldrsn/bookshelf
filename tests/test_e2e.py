@@ -484,7 +484,7 @@ def test_theme_toggle_owner_colours_and_dark_launch(browser, server, add):
     pg.reload()   # remembered, applied before first paint
     assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
     pg.goto(f"{server}/#/library?view=list")
-    sync_api.expect(pg.locator(".chip.owner").first).to_be_visible()
+    sync_api.expect(pg.locator(".chip.owner")).to_have_count(2)
     hues = set(pg.eval_on_selector_all(".chip.owner", "els => els.map(e => e.style.getPropertyValue('--oh'))"))
     assert len(hues) == 2   # each owner has its own colour
     assert pg.locator("meta[name=theme-color]").count() == 2

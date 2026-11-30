@@ -96,6 +96,18 @@ CREATE TABLE IF NOT EXISTS series_info (
     total INTEGER NOT NULL
 );
 
+-- Suggested new books by authors you own (B48). status: new | dismissed | wished.
+CREATE TABLE IF NOT EXISTS releases (
+    id         INTEGER PRIMARY KEY,
+    ol_key     TEXT NOT NULL UNIQUE,       -- Open Library work key, so a book is only ever suggested once
+    title      TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    year       TEXT NOT NULL DEFAULT '',
+    cover_url  TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'new',
+    found_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Small key/value settings, such as the yearly reading goal (B35).
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -801,6 +813,38 @@ def set_series_total(name: str, total: int) -> None:
             conn.execute("INSERT OR REPLACE INTO series_info (key, total) VALUES (?, ?)", (key, total))
         else:
             conn.execute("DELETE FROM series_info WHERE key = ?", (key,))
+
+
+def add_release(ol_key: str, title: str, author: str, year: str = "", cover_url: str = "") -> bool:
+    """Store a suggestion. False when this work was already suggested (whatever became of it)."""
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO releases (ol_key, title, author, year, cover_url) VALUES (?, ?, ?, ?, ?)",
+            (ol_key, title, author, year, cover_url))
+        return cur.rowcount > 0
+
+
+def release_known(title: str, author: str) -> bool:
+    """True when a suggestion with this title and author exists already, under any status."""
+    wanted = " ".join(_tokens(title))
+    with connect() as conn:
+        return any(" ".join(_tokens(r["title"])) == wanted
+                   for r in conn.execute("SELECT title FROM releases WHERE author = ?", (author,)))
+
+
+def list_releases() -> list[dict]:
+    with connect() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM releases WHERE status = 'new' ORDER BY year DESC, id DESC")]
+
+
+def set_release_status(release_id: int, status: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM releases WHERE id = ?", (release_id,)).fetchone()
+        if not row:
+            return None
+        conn.execute("UPDATE releases SET status = ? WHERE id = ?", (status, release_id))
+        return {**dict(row), "status": status}
 
 
 def count_missing_isbn() -> int:

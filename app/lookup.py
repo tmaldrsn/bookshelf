@@ -126,6 +126,18 @@ async def openlibrary_search(client: httpx.AsyncClient, *, title: str = "", auth
         return []
 
 
+async def openlibrary_works_by(client: httpx.AsyncClient, author: str, limit: int = 12) -> list[dict]:
+    """Newest-first works by an author (B48). Empty on any failure."""
+    params = {"author": author, "sort": "new", "limit": limit,
+              "fields": "key,title,author_name,first_publish_year,cover_i"}
+    try:
+        r = await client.get("https://openlibrary.org/search.json", params=params)
+        r.raise_for_status()
+        return r.json().get("docs", [])
+    except (httpx.HTTPError, ValueError):
+        return []
+
+
 # ---------- combined lookups ----------
 
 # Fields that belong to one physical edition. A work-level search hit must never supply these.

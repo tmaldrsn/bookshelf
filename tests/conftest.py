@@ -8,6 +8,7 @@ from pathlib import Path
 # app.main opens the database at import time, so point it somewhere disposable first.
 _BOOT_DIR = tempfile.mkdtemp(prefix="bookshelf-test-boot-")
 os.environ["BOOKSHELF_DATA_DIR"] = _BOOT_DIR
+os.environ["BOOKSHELF_RELEASE_CHECK"] = "0"   # never look for new releases from a test
 
 import pytest  # noqa: E402
 

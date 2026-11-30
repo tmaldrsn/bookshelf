@@ -7,6 +7,7 @@ import csv
 import io
 import os
 import re
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field, field_validator  # noqa: E402
 
 from . import db, lookup  # noqa: E402
+from . import releases as releases_mod  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 OWNERS = [o.strip() for o in os.environ.get("BOOKSHELF_OWNERS", "Me,Spouse,Shared").split(",") if o.strip()]
@@ -28,7 +30,17 @@ FORMATS = ["Hardcover", "Paperback", "Mass market", "Box set", "Ebook", "Audiobo
 MAX_UPLOAD = 25 * 1024 * 1024
 
 db.init()
-app = FastAPI(title="Bookshelf")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(releases_mod.run_forever()) if releases_mod.enabled() else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+
+
+app = FastAPI(title="Bookshelf", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
@@ -146,7 +158,7 @@ def config():
     stats["owners"] = list(dict.fromkeys([*OWNERS, *stats["owners"]]))
     year = date.today().year
     return {"formats": FORMATS, "conditions": db.CONDITIONS, "wishes": len(db.list_wishes()),
-            "lent": len(db.lent_out()), "goal": db.yearly_goal(), "year": year,
+            "releases": len(db.list_releases()), "lent": len(db.lent_out()), "goal": db.yearly_goal(), "year": year,
             "read_this_year": db.read_in_year(year), **stats}
 
 
@@ -259,6 +271,33 @@ def share(title: str = "", text: str = "", url: str = ""):
     guess = re.sub(r"https?://\S+", "", title or text).strip(" -–—|:\n")
     guess = re.split(r"\s+(?:by|-|–|—|\|)\s+", guess, maxsplit=1)[0].strip()[:120]
     return RedirectResponse(f"/#/?q={quote(guess)}" if guess else "/", status_code=303)
+
+
+@app.get("/api/releases")
+def releases():
+    return db.list_releases()
+
+
+@app.post("/api/releases/check")
+async def check_releases():
+    """Look for new releases now instead of waiting for the weekly check."""
+    return {"found": await releases_mod.check()}
+
+
+@app.post("/api/releases/{release_id}/dismiss")
+def dismiss_release(release_id: int):
+    if not db.set_release_status(release_id, "dismissed"):
+        raise HTTPException(404, "Suggestion not found")
+    return {"ok": True}
+
+
+@app.post("/api/releases/{release_id}/wish", status_code=201)
+def wish_release(release_id: int):
+    """Move a suggestion onto the wishlist (B29)."""
+    rel = db.set_release_status(release_id, "wished")
+    if not rel:
+        raise HTTPException(404, "Suggestion not found")
+    return db.add_wish({"title": rel["title"], "authors": rel["author"], "cover_url": rel["cover_url"]})
 
 
 @app.get("/api/stats")

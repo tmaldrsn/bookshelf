@@ -208,44 +208,44 @@ except where a dependency is noted.
 - **B17** (P2, S) **Back returns to where you were in Library.** Every route scrolls to
   the top and Library filters live only in memory. Build: keep filters in the hash
   (`#/library?owner=Sam&sort=author`) and restore the scroll position on Back. Where:
-  `app/static/app.js:9-14, 146-160`. STATUS: Not built.
+  `app/static/app.js:9-14, 146-160`. STATUS: Done (7b3c1a7).
 - **B18** (P2, S) **Sort authors by surname and ignore "The".** Author sort uses the first
   name (Aaron Zeller lists before Zack Adams) and title sort files *The Hobbit* under T.
   Build: sort by the first author's surname (handle "Tolkien, J.R.R." as well as
   "J.R.R. Tolkien"), skip leading The, A and An in title sort, and add a series sort
   (series, then number). Precompute sort keys in columns if needed. Where:
-  `app/db.py:227-232`. STATUS: Not built.
+  `app/db.py:227-232`. STATUS: Done (a76e1fe).
 - **B19** (P2, M) **Better Library filters.** On a phone the filter chips scroll off the
   right edge and hide "Needs ISBN". Build: a text filter inside Library, format and
   "needs cover" filters, and a list, grid or shelf view toggle, with the filters fitting
   on screen (one tidy row plus a filter sheet). No location filter (owner rule 6). Uses
-  B03's paging. Where: `app/static/app.js:229-284`. STATUS: Not built.
+  B03's paging. Where: `app/static/app.js:229-284`. STATUS: Done (7b3c1a7).
 - **B21** (P2, S) **Clearer book page.** Five buttons stack at the bottom under a long
   description. Build: Edit at the top, cover photo actions in one menu, Delete in an
   overflow menu, description collapsed to a few lines with More. Where:
-  `app/static/app.js:288-369`. STATUS: Not built.
+  `app/static/app.js:288-369`. STATUS: Done (cf37d41).
 - **B24** (P3, S) **Search box polish.** On iPhone the box shows two clear buttons,
   Safari's and the app's ×. Build: hide the native one
   (`::-webkit-search-cancel-button`), keep recent searches, and put a scan button inside
   the field. Where: `app/static/app.js:166-207`, `app/static/styles.css:188-194`.
-  STATUS: Not built.
+  STATUS: Done (104ebf1).
 - **B25** (P3, S) **Accessibility pass.** Filter chips are 34 px tall (target 44 px) and
   don't announce their state; the current tab has no `aria-current`; the search box has
   no label; amber text on amber background is 4.4:1 (needs 4.5:1); emoji icons (📷 on
   Scan, 📚 and 📭 on empty pages) sit beside line icons. Build: fix each, `aria-pressed`
   on toggle chips, visible focus on buttons, SVG icons throughout, honour
   `prefers-reduced-motion`. Where: `app/static/styles.css`, `app/static/app.js`,
-  `app/static/index.html`. STATUS: Not built.
+  `app/static/index.html`. STATUS: Done (104ebf1).
 - **B27** (P3, M) **Two-pane layout on wide screens.** The app is capped at 760 px.
   Build: above about 900 px show the list and the selected book side by side; `/` focuses
   search on a keyboard. Where: `app/static/styles.css:133-137`, `app/static/app.js`.
-  STATUS: Not built.
+  STATUS: Done (d579d60).
 - **B28** (P3, S) **Visual polish.** A display typeface for titles (self-hosted, no
   external font requests needed offline), a raised center Scan tab, owner colors on
   chips, a `theme-color` per color scheme and a dark manifest background (no white flash
   on launch), a Light, Dark, System toggle, and a cover-to-page view transition when
   motion is allowed. Where: `app/static/index.html:6`, `app/static/manifest.webmanifest`,
-  `app/static/styles.css`. STATUS: Not built.
+  `app/static/styles.css`. STATUS: Done (2db2cb5). Display face is a system serif stack, not a self-hosted font: fetching a font file was not done.
 
 ### D. Features
 

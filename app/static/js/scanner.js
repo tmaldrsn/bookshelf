@@ -84,17 +84,17 @@ const ISBN_BARCODE = /^97[89]\d{10}$/;
 
 /** Start the rear camera and call onCode(isbn13) once for the first book barcode seen.
     onOther(text) is told about a barcode that is not a book (a price tag, a food label), at most once per code. */
-export async function startScanner(video, onCode, onOther = () => {}) {
+export async function startScanner(video, onCode, onOther = () => {}, { continuous = false } = {}) {
   const mine = ++token;
   const alive = () => mine === token;
   try {
-    await start(video, onCode, alive, onOther);
+    await start(video, onCode, alive, onOther, continuous);
   } catch (e) {
     if (alive()) throw e;   // a start that was cancelled in the meantime fails quietly
   }
 }
 
-async function start(video, onCode, alive, onOther) {
+async function start(video, onCode, alive, onOther, continuous) {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error(window.isSecureContext
       ? 'This browser cannot access the camera.'
@@ -102,13 +102,21 @@ async function start(video, onCode, alive, onOther) {
   }
   let done = false;
   const seenOther = new Set();
+  const lastSeen = new Map();
   const accept = (text) => {
     if (done) return;
     if (!ISBN_BARCODE.test(text)) {
       if (text && !seenOther.has(text)) { seenOther.add(text); onOther(text); }
       return;
     }
-    done = true;
+    if (continuous) {
+      // Batch mode keeps scanning: the same barcode in view is ignored for a few seconds.
+      const now = Date.now();
+      if (now - (lastSeen.get(text) || 0) < 4000) return;
+      lastSeen.set(text, now);
+    } else {
+      done = true;
+    }
     if (navigator.vibrate) navigator.vibrate(60);
     beep();
     onCode(text);
@@ -161,7 +169,8 @@ async function start(video, onCode, alive, onOther) {
 /** getUserMedia + play, but release the camera at once if the scanner was stopped while it was starting. */
 async function openCamera(video, constraints, alive) {
   const stream = await navigator.mediaDevices.getUserMedia(constraints);
-  const release = () => { stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; };
+  // Only clear the video if it is still ours: a newer start may already be showing its own stream in it.
+  const release = () => { stream.getTracks().forEach((t) => t.stop()); if (video.srcObject === stream) video.srcObject = null; };
   if (!alive()) { release(); return null; }
   video.srcObject = stream;
   try { await video.play(); } catch (e) { release(); throw e; }

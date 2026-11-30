@@ -383,3 +383,9 @@ h1, h2, .item .title, .grid .gt { font-family: var(--display); }
 .camtool { min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; background: rgba(0,0,0,.55); color: #fff; font-weight: 600; cursor: pointer; }
 .camtool[aria-pressed="true"] { background: #f5c542; color: #000; }
 .camtools input[type=range] { flex: 1; min-height: 44px; }
+
+/* Batch scan queue (B31) */
+.batchrow { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.batchrow:last-child { border-bottom: 0; }
+.batchinfo { flex: 1; min-width: 0; }
+.batchrow select { width: 44%; flex: none; }

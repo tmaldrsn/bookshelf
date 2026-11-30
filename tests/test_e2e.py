@@ -618,3 +618,35 @@ def test_scanner_torch_zoom_and_non_book_hint(browser, server):
     pg.fill("#zoomIn", "2")
     pg.wait_for_function("window.__applied.some((x) => x.includes('zoom'))")
     assert any('"torch":true' in x for x in pg.evaluate("window.__applied"))
+
+
+def test_batch_scan_queue_review_and_save(browser, server, add, lookups):
+    lookups.add("9780345339683", title="The Hobbit", authors="J.R.R. Tolkien", publisher="Del Rey")
+    lookups.add("9780441013593", title="Dune", authors="Frank Herbert")
+    add("Dune", authors="Frank Herbert")   # imported copy without an ISBN: the scan can update it
+    script = """
+      const c = document.createElement('canvas'); c.width = 64; c.height = 48;
+      navigator.mediaDevices.getUserMedia = async () => {   // a fresh canvas and stream per call, like a real camera
+        const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48;
+        const g = cv.getContext('2d'); let n = 0;
+        setInterval(() => { g.fillStyle = n++ % 2 ? '#fff' : '#000'; g.fillRect(0, 0, 64, 48); }, 100);
+        return cv.captureStream(10);
+      };
+      window.__codes = [];
+      window.BarcodeDetector = class { static async getSupportedFormats() { return ['ean_13']; }
+        async detect() { return window.__codes.map((rawValue) => ({ rawValue })); } };
+    """
+    pg = open_page(browser, f"{server}/#/scan", init_script=script)
+    sync_api.expect(pg.locator("#batchToggle")).to_be_visible()
+    pg.check("#batchToggle")
+    pg.evaluate("window.__codes = ['9780345339683', '9780441013593']")
+    sync_api.expect(pg.locator(".batchrow")).to_have_count(2)   # both joined the queue, camera still on
+    sync_api.expect(pg.locator("#cam")).to_be_visible()
+    sync_api.expect(pg.locator("#saveBatch")).to_have_text("Save 2 of 2")
+    dune = pg.locator(".batchrow", has_text="Dune")
+    assert dune.locator("select").input_value().startswith("update:")   # defaults to the book already owned
+    pg.evaluate("window.__codes = []")
+    pg.click("#saveBatch")
+    sync_api.expect(pg.locator("#toast")).to_contain_text("1 added, 1 updated")
+    pg.goto(f"{server}/#/library")
+    sync_api.expect(pg.locator("#gridItems a")).to_have_count(2)   # Dune (updated, not duplicated) and The Hobbit

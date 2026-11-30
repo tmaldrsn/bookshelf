@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { state } from './state.js';
 import { wishBanner, wireWishButtons } from './wishlist.js';
+import { createBatch } from './batch.js';
 import { cameraControls, setTorch, setZoom, cameraMessage, stopCamera, startScanner, decodePhoto, onCameraResume } from './scanner.js';
 import { bookItem, coverHTML, ownerOptions } from './ui.js';
 import { $, $$, esc, ICON_CAMERA, store, toast, view } from './util.js';
@@ -28,18 +29,24 @@ export async function renderBarcode(_m, params) {
         <input class="hidden" id="zoomIn" type="range" aria-label="Zoom">
       </div>
     </div>
+    <label class="check" style="margin-top:8px"><input type="checkbox" id="batchToggle"> Batch mode: keep scanning, review at the end</label>
     <div class="actions" style="margin:12px 0 0"><button class="btn" id="photoBtn" type="button">${ICON_CAMERA} Take a photo of the barcode</button>
       <input id="photoIn" type="file" accept="image/*" capture="environment" hidden></div>
     <form class="row" id="isbnForm" style="margin:12px 0">
       <input id="isbnIn" type="text" inputmode="numeric" placeholder="…or type the ISBN" autocomplete="off">
       <button class="btn" type="submit" style="flex:none">Look up</button>
     </form>
-    <div id="scanResult"></div>`;
+    <div id="scanResult"></div>
+    <div id="batchQueue"></div>`;
 
   const result = $('#scanResult');
   const resume = () => { result.innerHTML = ''; $('#camwrap').classList.remove('hidden'); begin(); };
 
+  const batch = createBatch($('#batchQueue'));
+  let batchOn = false;
+
   async function handle(isbn) {
+    if (batchOn) { batch.add(isbn); return; }   // the camera stays on; the code just joins the queue
     stopCamera();
     $('#camwrap').classList.add('hidden');
     result.innerHTML = '<div class="empty"><div class="spinner"></div><p>Looking it up…</p></div>';
@@ -87,7 +94,7 @@ export async function renderBarcode(_m, params) {
         $('#camHint').textContent = `That barcode (${text.slice(0, 14)}) is not a book. Use the one starting 978 or 979.`;
         clearTimeout(hintTimer);
         hintTimer = setTimeout(() => { $('#camHint').textContent = 'Point at the barcode on the back cover'; }, 4000);
-      });
+      }, { continuous: batchOn });
       showCameraTools();
     } catch (e) {
       $('#camwrap').classList.add('hidden');
@@ -95,6 +102,13 @@ export async function renderBarcode(_m, params) {
     }
   }
 
+  $('#batchToggle').onchange = (e) => {
+    batchOn = e.target.checked;
+    result.innerHTML = '';
+    stopCamera();
+    $('#camwrap').classList.remove('hidden');
+    begin();
+  };
   $('#isbnForm').onsubmit = (e) => {
     e.preventDefault();
     const v = $('#isbnIn').value.trim();

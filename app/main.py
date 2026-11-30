@@ -112,6 +112,12 @@ def config():
     return {"formats": FORMATS, **stats}
 
 
+@app.get("/api/snapshot")
+def snapshot():
+    """Compact library copy the browser keeps for searching when there is no signal."""
+    return db.snapshot()
+
+
 @app.get("/api/search")
 def search(q: str = "", limit: int = 25):
     return db.search(q, min(limit, 100))

@@ -316,3 +316,59 @@ def test_shell_opens_offline_from_the_service_worker_cache(browser, server):
     ctx.set_offline(True)
     pg.reload()
     sync_api.expect(pg.locator("#q")).to_be_visible()   # the shell rendered with no network
+
+
+PARITY_BOOKS = [
+    ("Dune", "Frank Herbert", "9780441013593"),
+    ("Harry Potter and the Goblet of Fire", "J.K. Rowling", ""),
+    ("The Name of the Rose", "Umberto Eco", ""),
+    ("Middlemarch", "George Eliot", ""),
+    ("The Hobbit: Or There and Back Again", "J.R.R. Tolkien", ""),
+    ("Dune Messiah", "Frank Herbert", ""),
+]
+PARITY_QUERIES = ["dune", "Dune Messiah", "the dune", "harry potter", "harry poter", "goblet of fire",
+                  "name of the rose",
+                  "name of the rise", "middlemarh", "eliot", "tolkien", "the hobbit", "hobbit there and back",
+                  "0441013597", "978-0-441-01359-3", "zzzzz", "herbert", "dune frank herbert", "rose"]
+
+
+def test_offline_matching_agrees_with_the_server_verdicts(browser, server, add):
+    for title, authors, isbn in PARITY_BOOKS:
+        add(title, authors=authors, isbn13=isbn)
+    pg = open_page(browser, server)
+    sync_api.expect(pg.locator("#q")).to_be_visible()
+    got = pg.evaluate("""async (queries) => {
+      const { searchSnapshot } = await import('/static/js/offline.js');
+      const books = await (await fetch('/api/snapshot')).json();
+      const out = {};
+      for (const q of queries) {
+        const r = searchSnapshot({ books, at: 0 }, q);
+        out[q] = [r.verdict, r.owned.map((b) => b.id).sort(), r.similar.map((b) => b.id).sort()];
+      }
+      return out;
+    }""", PARITY_QUERIES)
+    from app import db
+
+    for q in PARITY_QUERIES:
+        s = db.search(q)
+        want = [s["verdict"] if s["verdict"] != "mentioned" else "none",
+                sorted(b["id"] for b in s["owned"]), sorted(b["id"] for b in s["similar"])]
+        assert got[q] == want, q
+
+
+def test_search_works_offline_from_the_saved_copy(browser, server, add):
+    add("Dune", authors="Frank Herbert", isbn13="9780441013593")
+    url = server.replace("127.0.0.1", "localhost")
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    pg = ctx.new_page()
+    pg.goto(url)
+    sync_api.expect(pg.locator("#q")).to_be_visible()
+    pg.wait_for_function("indexedDB.databases().then((d) => d.some((x) => x.name === 'bookshelf'))")
+    pg.wait_for_function("""new Promise((res) => { const r = indexedDB.open('bookshelf');
+      r.onsuccess = () => { const t = r.result.objectStoreNames.contains('kv')
+        ? r.result.transaction('kv').objectStore('kv').get('library') : null;
+        if (!t) return res(false); t.onsuccess = () => res(!!t.result); }; })""")
+    ctx.set_offline(True)
+    pg.fill("#q", "dune")
+    sync_api.expect(pg.locator(".verdict.own")).to_be_visible()
+    sync_api.expect(pg.locator(".offlinebar")).to_contain_text("Offline, library as of")

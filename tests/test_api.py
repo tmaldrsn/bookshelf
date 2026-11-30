@@ -120,3 +120,10 @@ def test_apply_isbn_without_the_isbn_field_leaves_isbns_alone(client, lookups, a
     book = add("Dune", isbn13="9780345339683")
     out = client.post(f"/api/books/{book['id']}/apply-isbn", json={"isbn": DUNE, "fields": ["publisher"]}).json()
     assert out["isbn13"] == "9780345339683" and out["publisher"] == "Ace"
+
+
+def test_snapshot_is_compact_and_has_no_location(client, add):
+    add("Dune", authors="Frank Herbert", isbn13="9780441013593", owner="Me", location="Hall shelf", notes="secret")
+    rows = client.get("/api/snapshot").json()
+    assert len(rows) == 1 and rows[0]["title"] == "Dune" and rows[0]["isbn13"] == "9780441013593"
+    assert set(rows[0]) == {"id", "title", "subtitle", "authors", "isbn13", "isbn10", "owner", "read_at"}

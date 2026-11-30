@@ -15,9 +15,11 @@ export async function apiFull(path, opts = {}) {
   try {
     res = await fetch(path, init);
   } catch {
-    throw new Error(navigator.onLine === false
+    const err = new Error(navigator.onLine === false
       ? "You're offline. Reconnect and try again."
       : "Can't reach the library server. Check your connection and try again.");
+    err.network = true;   // lets search fall back to the offline copy
+    throw err;
   }
   if (init.method && init.method !== 'GET' && res.ok) freshness.configStale = true;
   let data = null;

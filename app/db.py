@@ -669,6 +669,13 @@ def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str) -> dict:
     return {"exact": exact, "candidates": candidates, "other_editions": others}
 
 
+def snapshot() -> list[dict]:
+    """A compact copy of the library for offline search in the browser (B12). No location (owner rule 6)."""
+    with connect() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, title, subtitle, authors, isbn13, isbn10, owner, read_at FROM books ORDER BY id")]
+
+
 def facets() -> dict:
     def build():
         with connect() as conn:

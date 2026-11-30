@@ -1,6 +1,7 @@
 /* Search (home) view. */
 import { api } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
+import { asOf, searchOffline } from './offline.js';
 import { bookItem, errorHTML } from './ui.js';
 import { $, debounce, esc, view, ICON_CAMERA } from './util.js';
 
@@ -35,7 +36,11 @@ export function renderSearch() {
       if (id !== runId) return; // a newer search is in flight
       results.innerHTML = searchResultsHTML(q, res);
     } catch (e) {
-      if (id === runId) results.innerHTML = errorHTML(e, false);
+      if (id !== runId) return;
+      // No signal: answer from the copy of the library kept on this device, if there is one.
+      const local = e.network ? await searchOffline(q) : null;
+      if (id !== runId) return;
+      results.innerHTML = local ? searchResultsHTML(q, local) : errorHTML(e, false);
     }
   };
   input.addEventListener('input', debounce(run, 120));
@@ -48,6 +53,8 @@ export function renderSearch() {
 /** Green only for an ISBN or main-title match; everything else is a suggestion. */
 function searchResultsHTML(q, res) {
   const { owned, similar, mentioned, total } = res;
+  const banner = res.offline
+    ? `<p class="offlinebar" role="status">Offline, library as of ${esc(asOf(res.at))}. Details need a connection.</p>` : '';
   const list = (books) => `<div class="list">${books.map(bookItem).join('')}</div>`;
   const shown = owned.length + similar.length + mentioned.length;
   const capped = total > shown ? `<p class="small muted">Showing ${shown} of ${total} matches</p>` : '';
@@ -66,7 +73,7 @@ function searchResultsHTML(q, res) {
         <div class="sub">No title, author or ISBN matches “${esc(q)}”</div></div></div>${addBtn}`;
   }
   if (mentioned.length) html += `<h2>Also mentioned in</h2><p class="small muted">Notes, publisher or edition text</p>${list(mentioned)}`;
-  return html + capped;
+  return `${banner}<div${res.offline ? ' class="offline"' : ''}>${html}${capped}</div>`;
 }
 
 async function showHome(results, current = () => true) {

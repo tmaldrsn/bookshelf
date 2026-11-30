@@ -107,9 +107,9 @@ async def _read_upload(file: UploadFile) -> bytes:
 
 @app.get("/api/config")
 def config():
-    facets = db.facets()
-    facets["owners"] = list(dict.fromkeys([*OWNERS, *facets["owners"]]))
-    return {"formats": FORMATS, "count": db.count_books(), "missing_isbn": db.count_missing_isbn(), **facets}
+    stats = {k: list(v) if isinstance(v, list) else v for k, v in db.summary().items()}
+    stats["owners"] = list(dict.fromkeys([*OWNERS, *stats["owners"]]))
+    return {"formats": FORMATS, **stats}
 
 
 @app.get("/api/search")

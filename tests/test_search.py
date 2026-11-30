@@ -75,3 +75,31 @@ def test_total_is_real_when_results_are_capped(add):
 def test_nothing_found(shelf):
     res = db.search("Zzyzx Qwerty")
     assert res["verdict"] == "none" and res["owned"] == [] and res["similar"] == []
+
+
+def test_summary_is_cached_until_the_library_changes(add, client):
+    add("Dune", tags="scifi", owner="Me")
+    assert client.get("/api/config").json()["count"] == 1
+    assert client.get("/api/config").json()["tags"] == ["scifi"]
+    add("Emma", tags="classic", owner="Spouse")        # a write from "another process" must show up
+    cfg = client.get("/api/config").json()
+    assert cfg["count"] == 2 and set(cfg["tags"]) == {"scifi", "classic"}
+
+
+def test_typo_suggestions_see_new_and_renamed_books_immediately(add):
+    book = add("Harry Potter and the Goblet of Fire", authors="J.K. Rowling")
+    assert db.search("harry poter")["similar"][0]["id"] == book["id"]
+    db.update_book(book["id"], {"title": "Middlemarch", "authors": "George Eliot"})
+    assert db.search("harry poter")["similar"] == []
+    assert db.search("middlemarh")["owned"][0]["title"] == "Middlemarch"
+
+
+def test_typo_search_stays_fast_on_a_big_library(add):
+    import time
+
+    for i in range(1500):
+        add(f"Novel number {i} about people", authors=f"Author{i} Surname{i}")
+    db.search("zzz")   # warm the in-memory catalog
+    t = time.perf_counter()
+    db.search("harry poter and the gobet of fire")
+    assert time.perf_counter() - t < 0.5

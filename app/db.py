@@ -407,21 +407,39 @@ def _same_title(wanted: list[str], have: list[str]) -> bool:
     return typos <= 1
 
 
-def _owns_title(query: str, row: sqlite3.Row) -> bool:
-    """Is this row the book the query names? Compares main titles (subtitle and edition suffix removed)."""
-    author_words = set(_tokens(row["authors"]))
-    q_tokens = _tokens(query)
-    variants = [_drop_article(_tokens(_main_title(query))), _drop_article(_tokens(query))]
-    if author_words:
-        rest = [t for t in q_tokens if t not in author_words]
-        if rest and len(rest) < len(q_tokens):
-            variants.append(_drop_article(rest))
-    haves = [
+def _title_forms(row) -> tuple[set[str], list[list[str]]]:
+    """A book's author words and the token lists its title can be known by (computed once per database state)."""
+    return set(_tokens(row["authors"])), [
         _drop_article(_tokens(_main_title(row["title"]))),
         _drop_article(_tokens(row["title"])),
         _drop_article(_tokens(f"{row['title']} {row['subtitle']}")),
     ]
+
+
+def _owns_title(query: tuple[list[str], list[list[str]]], forms: tuple[set[str], list[list[str]]]) -> bool:
+    """Is this book the one the query names? Compares main titles (subtitle and edition suffix removed).
+
+    `query` is (tokens, base variants), prepared once per search by _query_forms."""
+    author_words, haves = forms
+    q_tokens, variants = query[0], list(query[1])
+    if author_words:
+        rest = [t for t in q_tokens if t not in author_words]
+        if rest and len(rest) < len(q_tokens):
+            variants.append(_drop_article(rest))
     return any(_same_title(v, h) for v in variants for h in haves)
+
+
+def _query_forms(q: str) -> tuple[list[str], list[list[str]]]:
+    tokens = _tokens(q)
+    return tokens, [_drop_article(_tokens(_main_title(q))), _drop_article(tokens)]
+
+
+def _title_index() -> list[tuple[int, tuple[set[str], list[list[str]]]]]:
+    def build():
+        with connect() as conn:
+            return [(r["id"], _title_forms(r)) for r in conn.execute(
+                "SELECT id, title, subtitle, authors FROM books ORDER BY id")]
+    return _memoized("titles", build)
 
 
 def _by_ids(conn: sqlite3.Connection, ids: list[int]) -> list[dict]:
@@ -443,6 +461,9 @@ def search(q: str, limit: int = 25) -> dict:
     q = (q or "").strip()
     if not q:
         return out
+    # Load the in-memory indexes before opening a connection: an open connection touches the -wal file,
+    # which would make the cache think the database had changed.
+    titles, catalog = _title_index(), _catalog()
     with connect() as conn:
         owned_ids: list[int] = []
         isbn_query = len(clean_isbn(q)) in (10, 13) and re.fullmatch(r"[0-9Xx\-\s]+", q) is not None
@@ -452,8 +473,8 @@ def search(q: str, limit: int = 25) -> dict:
                 "SELECT id FROM books WHERE (isbn13 != '' AND isbn13 = ?) OR (isbn10 != '' AND isbn10 = ?)"
                 " ORDER BY id", (i13, i10))]
         if not owned_ids:
-            owned_ids = [r["id"] for r in conn.execute(
-                "SELECT id, title, subtitle, authors FROM books ORDER BY id") if _owns_title(q, r)]
+            qf = _query_forms(q)
+            owned_ids = [i for i, forms in titles if _owns_title(qf, forms)]
         owned_set = set(owned_ids)
 
         similar_ids: list[int] = []
@@ -469,7 +490,7 @@ def search(q: str, limit: int = 25) -> dict:
             core_set = set(core)
             mentioned_ids = [i for i in everywhere if i not in core_set and i not in owned_set]
         if not similar_ids and not mentioned_ids and not isbn_query:
-            similar_ids = [r["id"] for r in _fuzzy(conn, q, 1000) if r["id"] not in owned_set]
+            similar_ids = [r["id"] for r in _fuzzy(conn, q, 1000, catalog) if r["id"] not in owned_set]
 
         out["owned"] = _by_ids(conn, owned_ids[:limit])
         out["similar"] = _by_ids(conn, similar_ids[:limit])
@@ -480,27 +501,77 @@ def search(q: str, limit: int = 25) -> dict:
     return out
 
 
-def _fuzzy(conn: sqlite3.Connection, q: str, limit: int) -> list[sqlite3.Row]:
+def _stamp() -> tuple:
+    """Changes whenever the database file does, whichever process wrote it (this app, the importer, a restore)."""
+    parts: list = [str(DB_PATH)]
+    for suffix in ("", "-wal"):
+        try:
+            st = os.stat(f"{DB_PATH}{suffix}")
+            parts += [st.st_mtime_ns, st.st_size]
+        except OSError:
+            parts += [0, 0]
+    return tuple(parts)
+
+
+_memo: dict[str, tuple[tuple, object]] = {}
+
+
+def _memoized(key: str, build):
+    """Compute build() once per database state; any write (by anyone) invalidates it. B16."""
+    stamp = _stamp()
+    hit = _memo.get(key)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    value = build()
+    _memo[key] = (stamp, value)
+    return value
+
+
+def _catalog() -> list[tuple]:
+    """(id, lowercased searchable texts with their words) for every book, kept in memory between writes."""
+    def build():
+        out = []
+        with connect() as conn:
+            for r in conn.execute("SELECT id, title, subtitle, authors, series FROM books"):
+                texts = []
+                for text in (r["title"], f"{r['title']} {r['subtitle']}", r["authors"], r["series"]):
+                    text = (text or "").lower()
+                    if text:
+                        texts.append((text, text.split()))
+                out.append((r["id"], texts))
+        return out
+    return _memoized("catalog", build)
+
+
+def _fuzzy(conn: sqlite3.Connection, q: str, limit: int, catalog: list[tuple]) -> list[sqlite3.Row]:
     """Typo-tolerant suggestions ("harry poter"). Suggestions only; see FUZZY_CUTOFF."""
     q = q.lower()
+    n = max(1, len(q.split()))
+    sm = difflib.SequenceMatcher(None)
+    sm.set_seq2(q)   # difflib indexes seq2 once; the many texts are the varying seq1
+
+    def ratio(text: str) -> float:
+        sm.set_seq1(text)
+        # Cheap upper bounds first: most non-matches are rejected without the real (slow) comparison.
+        if sm.real_quick_ratio() < FUZZY_CUTOFF or sm.quick_ratio() < FUZZY_CUTOFF:
+            return 0.0
+        return sm.ratio()
+
     scored = []
-    for row in conn.execute("SELECT * FROM books"):
+    for book_id, texts in catalog:
         best = 0.0
-        for text in (row["title"], f"{row['title']} {row['subtitle']}", row["authors"], row["series"]):
-            text = (text or "").lower()
-            if not text:
-                continue
-            best = max(best, difflib.SequenceMatcher(None, q, text).ratio())
+        for text, words in texts:
+            best = max(best, ratio(text))
             # Compare against same-length windows of words so short queries can match long titles.
-            words = text.split()
-            n = max(1, len(q.split()))
             for i in range(max(1, len(words) - n + 1)):
-                chunk = " ".join(words[i:i + n])
-                best = max(best, difflib.SequenceMatcher(None, q, chunk).ratio())
+                best = max(best, ratio(" ".join(words[i:i + n])))
         if best >= FUZZY_CUTOFF:
-            scored.append((best, row))
+            scored.append((best, book_id))
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [r for _, r in scored[:limit]]
+    ids = [i for _, i in scored[:limit]]
+    rows = {r["id"]: r for r in conn.execute(
+        f"SELECT * FROM books WHERE id IN ({','.join('?' for _ in ids)})", ids)} if ids else {}
+    return [rows[i] for i in ids if i in rows]
 
 
 def _words(text: str) -> list[str]:
@@ -599,16 +670,23 @@ def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str) -> dict:
 
 
 def facets() -> dict:
-    with connect() as conn:
-        owners = [r[0] for r in conn.execute("SELECT DISTINCT owner FROM books WHERE owner != '' ORDER BY owner")]
-        locations = [r[0] for r in conn.execute(
-            "SELECT DISTINCT location FROM books WHERE location != '' ORDER BY location")]
-        tag_counts: dict[str, int] = {}
-        for (tags,) in conn.execute("SELECT tags FROM books WHERE tags != ''"):
-            for t in tags.split(","):
-                tag_counts[t] = tag_counts.get(t, 0) + 1
-    tags = sorted(tag_counts, key=lambda t: (-tag_counts[t], t))
-    return {"owners": owners, "locations": locations, "tags": tags}
+    def build():
+        with connect() as conn:
+            owners = [r[0] for r in conn.execute("SELECT DISTINCT owner FROM books WHERE owner != '' ORDER BY owner")]
+            locations = [r[0] for r in conn.execute(
+                "SELECT DISTINCT location FROM books WHERE location != '' ORDER BY location")]
+            tag_counts: dict[str, int] = {}
+            for (tags,) in conn.execute("SELECT tags FROM books WHERE tags != ''"):
+                for t in tags.split(","):
+                    tag_counts[t] = tag_counts.get(t, 0) + 1
+        tags = sorted(tag_counts, key=lambda t: (-tag_counts[t], t))
+        return {"owners": owners, "locations": locations, "tags": tags}
+    return {k: list(v) for k, v in _memoized("facets", build).items()}
+
+
+def summary() -> dict:
+    """Everything /api/config needs from the library, recomputed only after a write."""
+    return _memoized("summary", lambda: {**facets(), "count": count_books(), "missing_isbn": count_missing_isbn()})
 
 
 def rebuild_fts() -> int:

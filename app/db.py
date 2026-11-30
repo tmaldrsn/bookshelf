@@ -77,6 +77,12 @@ def init() -> None:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(books)")}
         if "read_at" not in cols:
             conn.execute("ALTER TABLE books ADD COLUMN read_at TEXT NOT NULL DEFAULT ''")
+        for col in ("sort_title", "sort_author", "sort_series"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE books ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        # Books saved before the sort keys existed (or by an older copy of the app) get theirs now.
+        for (book_id,) in conn.execute("SELECT id FROM books WHERE sort_title = '' AND title != ''").fetchall():
+            _write_sort_keys(conn, book_id)
 
 
 @contextmanager
@@ -233,6 +239,51 @@ def _prepare(data: dict, existing: dict | None = None) -> dict:
     return out
 
 
+_NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "phd", "md"}
+LAST = "\uffff"   # sorts after everything: books with no author or no series go to the end
+
+
+def _first_author(authors: str) -> str:
+    """The first author as "Given Surname". Accepts "Tolkien, J.R.R." as well as "A B, C D & E F"."""
+    authors = (authors or "").strip()
+    if not authors:
+        return ""
+    first = re.split(r"\s*(?:;|&|\band\b)\s*", authors, maxsplit=1)[0]
+    parts = [p.strip() for p in first.split(",") if p.strip()]
+    # One word before the comma and a given name after it ("Tolkien, J.R.R.") is "Surname, Given".
+    if len(parts) == 2 and len(parts[0].split()) == 1 and parts[1].split()[0].lower().strip(".") not in _NAME_SUFFIXES:
+        return f"{parts[1]} {parts[0]}"
+    return parts[0] if parts else ""
+
+
+def author_sort_key(authors: str) -> str:
+    """Surname first, so Zack Adams sorts before Aaron Zeller."""
+    name = _tokens(_first_author(authors))
+    while len(name) > 1 and name[-1] in _NAME_SUFFIXES:
+        name.pop()
+    return " ".join([name[-1], *name[:-1]]) if name else LAST
+
+
+def title_sort_key(title: str) -> str:
+    return " ".join(_drop_article(_tokens(title)))
+
+
+def series_sort_key(series: str, number: str) -> str:
+    name = " ".join(_tokens(series))
+    if not name:
+        return LAST
+    num = re.search(r"\d+(?:\.\d+)?", number or "")
+    return f"{name}\x00{float(num.group()):012.2f}" if num else f"{name}\x00{'9' * 12}"
+
+
+def _write_sort_keys(conn: sqlite3.Connection, book_id: int) -> None:
+    r = conn.execute("SELECT title, authors, series, series_number FROM books WHERE id = ?", (book_id,)).fetchone()
+    if r:
+        conn.execute("UPDATE books SET sort_title = ?, sort_author = ?, sort_series = ? WHERE id = ?",
+                     (title_sort_key(r["title"]), author_sort_key(r["authors"]),
+                      series_sort_key(r["series"], r["series_number"]), book_id))
+
+
 def _sync_fts(conn: sqlite3.Connection, book_id: int) -> None:
     conn.execute("DELETE FROM books_fts WHERE rowid = ?", (book_id,))
     row = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
@@ -267,6 +318,7 @@ def create_book(data: dict) -> dict:
     with connect() as conn:
         cur = conn.execute(f"INSERT INTO books ({cols}) VALUES ({marks})", list(fields.values()))
         book_id = cur.lastrowid
+        _write_sort_keys(conn, book_id)
         _sync_fts(conn, book_id)
         row = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
         return _with_warning(row_to_dict(row), warning)
@@ -285,6 +337,7 @@ def update_book(book_id: int, data: dict) -> dict | None:
                 f"UPDATE books SET {sets}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                 [*fields.values(), book_id],
             )
+            _write_sort_keys(conn, book_id)
             _sync_fts(conn, book_id)
         row = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
         return _with_warning(row_to_dict(row), warning)
@@ -308,8 +361,9 @@ def delete_book(book_id: int) -> dict | None:
 
 SORTS = {
     "recent": "created_at DESC, id DESC",
-    "title": "title COLLATE NOCASE",
-    "author": "authors COLLATE NOCASE, title COLLATE NOCASE",
+    "title": "sort_title, title COLLATE NOCASE",
+    "author": "sort_author, sort_title, title COLLATE NOCASE",
+    "series": "sort_series, title COLLATE NOCASE",
     "read": "read_at DESC, title COLLATE NOCASE",
 }
 

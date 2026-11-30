@@ -27,6 +27,7 @@ export async function renderLibrary(_m, params) {
         <option value="recent" ${s.sort === 'recent' ? 'selected' : ''}>Recently added</option>
         <option value="title" ${s.sort === 'title' ? 'selected' : ''}>Title A–Z</option>
         <option value="author" ${s.sort === 'author' ? 'selected' : ''}>Author A–Z</option>
+        <option value="series" ${s.sort === 'series' ? 'selected' : ''}>Series</option>
         <option value="read" ${s.sort === 'read' ? 'selected' : ''}>Recently read</option>
       </select>
     </div>

@@ -56,6 +56,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(
     title, subtitle, authors, series, isbn, tags, publisher, edition, notes,
     tokenize = 'unicode61 remove_diacritics 2'
 );
+
+-- Online lookup results by ISBN, so a repeat scan never waits on the network (B13).
+CREATE TABLE IF NOT EXISTS lookup_cache (
+    isbn       TEXT PRIMARY KEY,
+    body       TEXT NOT NULL,
+    fetched_at REAL NOT NULL
+);
 """
 
 # bm25 weights, same order as the FTS columns above.
@@ -555,6 +562,21 @@ def duplicates(title: str, authors: str = "", isbn13: str = "", isbn10: str = ""
         return {"duplicates": found, "other_editions": []}
     same = [d for d in found if (i13 and d["isbn13"] == i13) or (i10 and d["isbn10"] == i10)]
     return {"duplicates": same, "other_editions": [d for d in found if d not in same]}
+
+
+def cache_get(isbn: str, max_age: float) -> str | None:
+    """Cached lookup JSON for an ISBN, or None when absent or older than max_age seconds."""
+    import time
+    with connect() as conn:
+        row = conn.execute("SELECT body, fetched_at FROM lookup_cache WHERE isbn = ?", (isbn,)).fetchone()
+    return row["body"] if row and time.time() - row["fetched_at"] < max_age else None
+
+
+def cache_put(isbn: str, body: str) -> None:
+    import time
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO lookup_cache (isbn, body, fetched_at) VALUES (?, ?, ?)",
+                     (isbn, body, time.time()))
 
 
 def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str) -> dict:

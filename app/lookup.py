@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import re
 import time
@@ -19,8 +20,20 @@ HEADERS = {"User-Agent": "bookshelf-home-library/1.0"}
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
 
+_shared: tuple[object, httpx.AsyncClient] | None = None
+
+
 def _client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=TIMEOUT, headers=HEADERS, follow_redirects=True)
+    """One HTTP client (and its connection pool) per event loop, reused by every lookup. Never close it."""
+    global _shared
+    loop = asyncio.get_running_loop()
+    if _shared is None or _shared[0] is not loop:
+        _shared = (loop, httpx.AsyncClient(timeout=TIMEOUT, headers=HEADERS, follow_redirects=True))
+    return _shared[1]
+
+
+_google_blocked_until = 0.0   # monotonic time; Google Books is skipped until then after a 429
+GOOGLE_BACKOFF_SECONDS = 600
 
 
 # ---------- Google Books ----------
@@ -50,11 +63,17 @@ def _from_google(item: dict) -> dict:
 
 
 async def google_search(client: httpx.AsyncClient, query: str, limit: int = 5) -> list[dict]:
+    global _google_blocked_until
+    if time.monotonic() < _google_blocked_until:
+        return []
     params = {"q": query, "maxResults": limit, "printType": "books"}
     if GOOGLE_KEY:
         params["key"] = GOOGLE_KEY
     try:
         r = await client.get("https://www.googleapis.com/books/v1/volumes", params=params)
+        if r.status_code == 429:
+            _google_blocked_until = time.monotonic() + GOOGLE_BACKOFF_SECONDS
+            return []
         r.raise_for_status()
         return [_from_google(i) for i in r.json().get("items", [])]
     except (httpx.HTTPError, ValueError):
@@ -155,23 +174,22 @@ async def openlibrary_edition(client: httpx.AsyncClient, isbn: str) -> dict | No
     }
 
 
-_ISBN_CACHE: dict[str, tuple[float, dict]] = {}
-_ISBN_CACHE_SECONDS = 300   # just enough that scan -> review -> apply is one lookup (B13 adds a real cache)
+CACHE_SECONDS = 30 * 24 * 3600
 
 
 async def lookup_isbn(isbn: str) -> dict | None:
     isbn = db.clean_isbn(isbn)
     if len(isbn) not in (10, 13):
         return None
-    hit = _ISBN_CACHE.get(isbn)
-    if hit and time.monotonic() - hit[0] < _ISBN_CACHE_SECONDS:
-        return dict(hit[1])
-    async with _client() as client:
-        g, o, ed = await asyncio.gather(
-            google_search(client, f"isbn:{isbn}", 1),
-            openlibrary_search(client, isbn=isbn, limit=1),
-            openlibrary_edition(client, isbn),
-        )
+    cached = await asyncio.to_thread(db.cache_get, isbn, CACHE_SECONDS)
+    if cached:
+        return json.loads(cached)
+    client = _client()
+    g, o, ed = await asyncio.gather(
+        google_search(client, f"isbn:{isbn}", 1),
+        openlibrary_search(client, isbn=isbn, limit=1),
+        openlibrary_edition(client, isbn),
+    )
     # Edition fields (publisher, year, pages) come only from Google Books or Open Library's exact-edition
     # record. Open Library's search returns the *work*, whose publisher, first-publication year and median page
     # count describe some other edition, so it may only fill title, authors, categories and cover.
@@ -186,20 +204,20 @@ async def lookup_isbn(isbn: str) -> dict | None:
     best = {**BLANK_BOOK, **best}
     # Make sure the scanned ISBN wins over whatever edition the API picked.
     best["isbn13"], best["isbn10"] = db.normalize_isbns(isbn, None)
-    _ISBN_CACHE[isbn] = (time.monotonic(), dict(best))
+    await asyncio.to_thread(db.cache_put, isbn, json.dumps(best))
     return best
 
 
 async def lookup_title(title: str, author: str = "", limit: int = 5) -> list[dict]:
     query = f'intitle:"{title}"' + (f' inauthor:"{author}"' if author else "")
-    async with _client() as client:
-        g, o = await asyncio.gather(
-            google_search(client, query, limit),
-            openlibrary_search(client, title=title, author=author, limit=limit),
-        )
-        if not g and not o and author:
-            # Spine text can mangle author names; retry with the title only.
-            g = await google_search(client, f'intitle:"{title}"', limit)
+    client = _client()
+    g, o = await asyncio.gather(
+        google_search(client, query, limit),
+        openlibrary_search(client, title=title, author=author, limit=limit),
+    )
+    if not g and not o and author:
+        # Spine text can mangle author names; retry with the title only.
+        g = await google_search(client, f'intitle:"{title}"', limit)
     results = []
     for item in g:
         twin = next((x for x in o if _title_close(x["title"], item["title"])), None)
@@ -217,8 +235,8 @@ async def lookup_query(q: str, limit: int = 8) -> list[dict]:
     if len(clean) in (10, 13) and re.fullmatch(r"[0-9Xx\-\s]+", q.strip()):
         hit = await lookup_isbn(clean)
         return [hit] if hit else []
-    async with _client() as client:
-        g, o = await asyncio.gather(google_search(client, q, limit), openlibrary_search(client, q=q, limit=limit))
+    client = _client()
+    g, o = await asyncio.gather(google_search(client, q, limit), openlibrary_search(client, q=q, limit=limit))
     results = list(g)
     for item in o:
         if not any(_title_close(item["title"], r["title"]) for r in results):
@@ -267,9 +285,8 @@ async def download_cover(url: str) -> str:
     if "covers.openlibrary.org" in url and "default=false" not in url:
         url += ("&" if "?" in url else "?") + "default=false"
     try:
-        async with _client() as client:
-            r = await client.get(url)
-            r.raise_for_status()
+        r = await _client().get(url)
+        r.raise_for_status()
         return await asyncio.to_thread(_save_cover_bytes, r.content)
     except Exception:
         return ""

@@ -1,6 +1,5 @@
 """B06: edition fields only come from the exact edition, never from a work-level search hit."""
 import asyncio
-from contextlib import asynccontextmanager
 
 import pytest
 
@@ -18,11 +17,11 @@ def remote(monkeypatch):
     """Stub the three outbound calls behind lookup_isbn."""
     state = {"google": [], "ol_search": [WORK_HIT], "ol_edition": None}
 
-    @asynccontextmanager
-    async def fake_client():
-        yield object()
+    def fake_client():
+        return object()
 
     async def google(_c, _q, _n=5):
+        state["calls"] += 1
         return [dict(x) for x in state["google"]]
 
     async def ol_search(_c, **_k):
@@ -35,9 +34,8 @@ def remote(monkeypatch):
     monkeypatch.setattr(lookup, "google_search", google)
     monkeypatch.setattr(lookup, "openlibrary_search", ol_search)
     monkeypatch.setattr(lookup, "openlibrary_edition", ol_edition)
-    lookup._ISBN_CACHE.clear()
+    state["calls"] = 0
     yield state
-    lookup._ISBN_CACHE.clear()
 
 
 def test_work_level_search_does_not_supply_publisher_year_or_pages(remote):
@@ -68,7 +66,39 @@ def test_unknown_isbn_returns_none(remote):
     assert asyncio.run(lookup.lookup_isbn(DUNE)) is None
 
 
-def test_repeat_lookups_are_served_from_the_short_cache(remote):
+def test_repeat_lookups_are_served_from_the_sqlite_cache(remote):
     asyncio.run(lookup.lookup_isbn(DUNE))
     remote["ol_search"] = []
     assert asyncio.run(lookup.lookup_isbn(DUNE))["title"] == "Dune"
+    assert remote["calls"] == 1
+
+
+def test_expired_cache_entries_are_fetched_again(remote, monkeypatch):
+    asyncio.run(lookup.lookup_isbn(DUNE))
+    monkeypatch.setattr(lookup, "CACHE_SECONDS", -1)
+    asyncio.run(lookup.lookup_isbn(DUNE))
+    assert remote["calls"] == 2
+
+
+def test_google_429_pauses_google_for_a_while(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(lookup, "_google_blocked_until", 0.0)
+    hits = []
+
+    class Client:
+        async def get(self, url, params=None):
+            hits.append(url)
+            return httpx.Response(429, request=httpx.Request("GET", url))
+
+    assert asyncio.run(lookup.google_search(Client(), "isbn:1")) == []
+    assert asyncio.run(lookup.google_search(Client(), "isbn:2")) == []
+    assert len(hits) == 1   # the second call never left the machine
+    monkeypatch.setattr(lookup, "_google_blocked_until", 0.0)
+
+
+def test_scanning_an_owned_isbn_answers_without_any_online_lookup(client, lookups, add):
+    add("Dune", authors="Frank Herbert", isbn13=DUNE)
+    r = client.get(f"/api/isbn/{DUNE}").json()
+    assert [b["title"] for b in r["exact"]] == ["Dune"]
+    assert lookups.calls == []

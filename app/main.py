@@ -192,6 +192,15 @@ async def by_isbn(isbn: str):
     if not db.valid_isbn(clean):
         raise HTTPException(422, "That doesn't look like a valid ISBN")
     i13, i10 = db.normalize_isbns(clean, None)
+    # Already in the library: answer from it at once, without waiting on any online lookup (B13).
+    own = db.match_for_scan("", "", i13, i10)["exact"]
+    if own:
+        o = own[0]
+        book = {**lookup.BLANK_BOOK, "title": o["title"], "subtitle": o["subtitle"], "authors": o["authors"],
+                "isbn13": i13, "isbn10": i10, "publisher": o["publisher"], "published_year": o["published_year"],
+                "page_count": o["page_count"], "description": o["description"], "cover_url": o["cover_url"],
+                "source": "Your library"}
+        return {"book": book, "found": True, **db.match_for_scan(o["title"], o["authors"], i13, i10)}
     meta = await lookup.lookup_isbn(clean)
     book = meta or {"title": "", "authors": "", "isbn13": i13, "isbn10": i10, "cover_url": "", "source": ""}
     book.setdefault("categories", [])

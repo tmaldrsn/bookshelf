@@ -423,3 +423,24 @@ def test_filters_sheet_applies_format_and_view_toggle(browser, server, add):
     assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     for sel in ("#lq", "#openSheet", "#viewBtn"):
         assert pg.locator(sel).bounding_box()["x"] + pg.locator(sel).bounding_box()["width"] <= 390
+
+
+def test_book_page_has_edit_on_top_overflow_menu_and_folded_description(browser, server, add):
+    book = add("Dune", authors="Frank Herbert", description="A long story. " * 80)
+    pg = open_page(browser, f"{server}/#/book/{book['id']}")
+    sync_api.expect(pg.locator("h1")).to_have_text("Dune")
+    assert pg.locator(".bookbar >> text=Edit").bounding_box()["y"] < 80   # Edit is at the top
+    sync_api.expect(pg.locator("#moreMenu")).to_be_hidden()
+    sync_api.expect(pg.locator("#del")).to_be_hidden()   # Delete is tucked away
+    pg.click("#moreBtn")
+    sync_api.expect(pg.locator("#del")).to_be_visible()
+    assert pg.get_attribute("#moreBtn", "aria-expanded") == "true"
+    pg.keyboard.press("Escape")
+    sync_api.expect(pg.locator("#moreMenu")).to_be_hidden()
+    folded = pg.evaluate("document.querySelector('#desc').clientHeight")
+    pg.click("#descMore")
+    assert pg.evaluate("document.querySelector('#desc').clientHeight") > folded * 2
+    pg.once("dialog", lambda d: d.accept())
+    pg.click("#moreBtn")
+    pg.click("#del")
+    sync_api.expect(pg.locator("h1")).to_have_text("Library")

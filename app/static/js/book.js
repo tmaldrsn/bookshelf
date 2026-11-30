@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { state } from './state.js';
 import { chips, coverHTML, errorHTML } from './ui.js';
-import { $, esc, filePicker, ICON_CAMERA, localDate, shrink, toast, todayISO, view } from './util.js';
+import { $, esc, filePicker, localDate, shrink, toast, todayISO, view } from './util.js';
 
 // ---------- Book detail ----------
 
@@ -15,7 +15,21 @@ export async function renderBook(m) {
   }
   const fact = (label, value) => (value ? `<dt>${label}</dt><dd>${esc(value)}</dd>` : '');
   view.innerHTML = `
-    <a class="back" href="#/library" id="backLink">‹ Back</a>
+    <div class="bookbar">
+      <a class="back" href="#/library" id="backLink">‹ Back</a>
+      <span class="bookbar-actions">
+        <a class="btn" href="#/book/${b.id}/edit">Edit</a>
+        <span class="menuwrap">
+          <button class="btn" id="moreBtn" aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋯</button>
+          <div class="menu hidden" id="moreMenu" role="menu">
+            <a role="menuitem" href="#/scan?book=${b.id}">${b.isbn13 || b.isbn10 ? 'Re-scan barcode' : 'Scan barcode'}</a>
+            <button role="menuitem" id="takePhoto">Take cover photo</button>
+            <button role="menuitem" id="uploadPhoto">Upload cover photo</button>
+            <button role="menuitem" id="del" class="dangertext">Delete book</button>
+          </div>
+        </span>
+      </span>
+    </div>
     <div class="detail-head">
       ${coverHTML(b)}
       <div>
@@ -48,18 +62,28 @@ export async function renderBook(m) {
         <input type="date" id="readAt" value="${esc(b.read_at)}" max="${todayISO()}"></div>` : ''}
     </div>
     ${b.notes ? `<h2>Notes</h2><div class="card description">${esc(b.notes)}</div>` : ''}
-    ${b.description ? `<h2>Description</h2><div class="card description small">${esc(b.description)}</div>` : ''}
-    <div class="actions">
-      <a class="btn primary" href="#/scan?book=${b.id}">${ICON_CAMERA} ${b.isbn13 || b.isbn10 ? 'Re-scan barcode' : 'Scan barcode'}</a>
-    </div>
-    <div class="actions">
-      <button class="btn" id="takePhoto">${ICON_CAMERA} Take photo</button>
-      <button class="btn" id="uploadPhoto">Upload photo</button>
-    </div>
-    <div class="actions">
-      <a class="btn" href="#/book/${b.id}/edit">Edit</a>
-      <button class="btn danger" id="del">Delete</button>
-    </div>`;
+    ${b.description ? `<h2>Description</h2><div class="card small">
+        <div class="description clamp" id="desc">${esc(b.description)}</div>
+        <button class="linkbtn hidden" id="descMore" aria-expanded="false">More</button></div>` : ''}`;
+  // The long description starts folded to a few lines; "More" only appears when there is something to unfold.
+  const desc = $('#desc');
+  if (desc && desc.scrollHeight > desc.clientHeight + 2) {
+    $('#descMore').classList.remove('hidden');
+    $('#descMore').onclick = (e) => {
+      const open = desc.classList.toggle('clamp') === false;
+      e.target.textContent = open ? 'Less' : 'More';
+      e.target.setAttribute('aria-expanded', String(open));
+    };
+  }
+  const menu = $('#moreMenu');
+  const setMenu = (open) => {
+    menu.classList.toggle('hidden', !open);
+    $('#moreBtn').setAttribute('aria-expanded', String(open));
+  };
+  $('#moreBtn').onclick = (e) => { e.stopPropagation(); setMenu(menu.classList.contains('hidden')); };
+  menu.onclick = () => setMenu(false);
+  document.addEventListener('click', () => setMenu(false), { once: true });
+  view.onkeydown = (e) => { if (e.key === 'Escape') { setMenu(false); $('#moreBtn').focus(); } };
   // Back goes to the previous screen inside the app; opened directly, it goes to the Library instead of leaving.
   $('#backLink').onclick = (e) => { if (state.nav > 0) { e.preventDefault(); history.back(); } };
   const sendPhoto = async (file) => {

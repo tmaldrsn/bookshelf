@@ -1,7 +1,7 @@
 /* Shared app state and the server config (owners, formats, tags). */
 import { api, freshness } from './api.js';
 
-export const CONFIG = { owners: [], formats: [], conditions: [], wishes: 0, goal: 0, read_this_year: 0, year: 0, tags: [], locations: [], count: 0 };
+export const CONFIG = { owners: [], formats: [], conditions: [], lent: 0, wishes: 0, goal: 0, read_this_year: 0, year: 0, tags: [], locations: [], count: 0 };
 export const state = {
   q: '',                                   // last search query
   lib: {},                                 // Library filters, see DEFAULTS in library.js

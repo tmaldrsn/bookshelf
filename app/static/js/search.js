@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
 import { asOf, searchOffline } from './offline.js';
 import { wishBanner, wireWishButtons } from './wishlist.js';
-import { bookItem, errorHTML } from './ui.js';
+import { bookItem, coverHTML, errorHTML } from './ui.js';
 import { $, debounce, esc, store, view, ICON_BARCODE } from './util.js';
 
 // ---------- Search (home) ----------
@@ -118,6 +118,13 @@ async function showHome(results, current = () => true) {
     ? `<a class="verdict maybe" href="#/library?missing=1" style="text-decoration:none"><span class="mark">▮▯▮</span>
          <div>${CONFIG.missing_isbn} book${CONFIG.missing_isbn === 1 ? '' : 's'} still need a barcode scan
          <div class="sub">Tap to see them, then scan to fill in ISBN and edition</div></div></a>` : '';
+  let lent = [];
+  if (CONFIG.lent) { try { lent = (await api('/api/loans')).lent; } catch { /* the rest of home still works */ } }
+  if (!current()) return;
+  const lentHTML = lent.length
+    ? `<h2>Lent out</h2><div class="list">${lent.map((l) => `<a class="item" href="#/book/${l.book_id}">${coverHTML({ cover: l.cover, title: l.title })}
+        <div class="meta"><div class="title">${esc(l.title)}</div><div class="authors">With ${esc(l.borrower)}</div>
+        <div class="chips"><span class="chip ${l.overdue ? 'warn' : ''}">${l.days_out} day${l.days_out === 1 ? '' : 's'}${l.overdue ? ' · overdue' : ''}</span></div></div></a>`).join('')}</div>` : '';
   const recents = recentSearches();
   const recentHTML = recents.length
     ? `<h2>Recent searches</h2><div class="recents">${recents.map((r) => `<button class="chipbtn" data-recent="${esc(r)}">${esc(r)}</button>`).join('')}
@@ -126,6 +133,6 @@ async function showHome(results, current = () => true) {
     ? `<a class="card goalcard" href="#/stats"><div><strong>${CONFIG.read_this_year} of ${CONFIG.goal}</strong> books read in ${CONFIG.year}</div>
          <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${CONFIG.goal}" aria-valuenow="${Math.min(CONFIG.read_this_year, CONFIG.goal)}"
               aria-label="Reading goal"><span style="width:${Math.min(100, Math.round((100 * CONFIG.read_this_year) / CONFIG.goal))}%"></span></div></a>` : '';
-  results.innerHTML = `${nudge}${goalHTML}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
+  results.innerHTML = `${nudge}${goalHTML}${lentHTML}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
     <h2>Recently added</h2><div class="list">${recent.map(bookItem).join('')}</div>`;
 }

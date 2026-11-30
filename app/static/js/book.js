@@ -6,6 +6,19 @@ import { $, esc, filePicker, localDate, shrink, toast, todayISO, view } from './
 
 // ---------- Book detail ----------
 
+function loanCard(b) {
+  if (b.loan) {
+    const l = b.loan;
+    return `<div class="card loancard ${l.overdue ? 'overdue' : ''}"><div class="readrow">
+        <div><strong>Lent to ${esc(l.borrower)}</strong>
+          <div class="small muted">since ${esc(l.lent_at)} · ${l.days_out} day${l.days_out === 1 ? '' : 's'}${l.overdue ? ' · overdue' : ''}</div></div>
+        <button class="btn primary" id="returnBtn" style="flex:none">Returned</button></div></div>`;
+  }
+  return `<form class="card form hidden" id="lendForm"><div class="field" style="margin:0"><label for="borrower">Lend to</label>
+      <input type="text" id="borrower" list="borrowerList" required autocomplete="off"><datalist id="borrowerList"></datalist></div>
+      <div class="actions"><button class="btn primary" type="submit">Lend it</button><button class="btn" type="button" id="lendCancel">Cancel</button></div></form>`;
+}
+
 export async function renderBook(m, _params, root = view) {
   let b;
   try { b = await api(`/api/books/${m[1]}`); } catch (e) {
@@ -23,6 +36,7 @@ export async function renderBook(m, _params, root = view) {
           <button class="btn" id="moreBtn" aria-haspopup="menu" aria-expanded="false" aria-label="More actions">⋯</button>
           <div class="menu hidden" id="moreMenu" role="menu">
             <a role="menuitem" href="#/scan?book=${b.id}">${b.isbn13 || b.isbn10 ? 'Re-scan barcode' : 'Scan barcode'}</a>
+            ${b.loan ? '' : '<button role="menuitem" id="lendBtn">Lend this book</button>'}
             <button role="menuitem" id="takePhoto">Take cover photo</button>
             <button role="menuitem" id="uploadPhoto">Upload cover photo</button>
             <button role="menuitem" id="del" class="dangertext">Delete book</button>
@@ -56,6 +70,7 @@ export async function renderBook(m, _params, root = view) {
       ${fact('Copies', b.copies > 1 ? b.copies : '')}
       ${fact('Added', localDate(b.created_at))}
     </dl></div>
+    ${loanCard(b)}
     <div class="card readcard">
       <div class="readrow">
         <div><strong>${b.read_at ? '✓ Read' : 'Not read yet'}</strong></div>
@@ -108,6 +123,27 @@ export async function renderBook(m, _params, root = view) {
   };
   $('#toggleRead').onclick = () => setRead(b.read_at ? '' : todayISO());
   if ($('#readAt')) $('#readAt').onchange = (e) => { if (e.target.value) setRead(e.target.value); };
+  if ($('#returnBtn')) {
+    $('#returnBtn').onclick = async () => {
+      try { await api(`/api/loans/${b.loan.id}/return`, { method: 'POST' }); toast('Marked as returned'); renderBook(m, null, root); } catch (e) { toast(e.message, true); }
+    };
+  }
+  if ($('#lendBtn')) {
+    $('#lendBtn').onclick = async () => {
+      $('#lendForm').classList.remove('hidden');
+      $('#borrower').focus();
+      try { $('#borrowerList').innerHTML = (await api('/api/loans')).borrowers.map((n) => `<option value="${esc(n)}">`).join(''); } catch { /* optional */ }
+    };
+    $('#lendCancel').onclick = () => $('#lendForm').classList.add('hidden');
+    $('#lendForm').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api(`/api/books/${b.id}/lend`, { json: { borrower: $('#borrower').value } });
+        toast('Lent out');
+        renderBook(m, null, root);
+      } catch (err) { toast(err.message, true); }
+    };
+  }
   $('#takePhoto').onclick = () => filePicker(sendPhoto);
   $('#uploadPhoto').onclick = () => filePicker(sendPhoto, { capture: false });
   $('#del').onclick = async () => {

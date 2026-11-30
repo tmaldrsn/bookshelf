@@ -145,7 +145,8 @@ def config():
     stats["owners"] = list(dict.fromkeys([*OWNERS, *stats["owners"]]))
     year = date.today().year
     return {"formats": FORMATS, "conditions": db.CONDITIONS, "wishes": len(db.list_wishes()),
-            "goal": db.yearly_goal(), "year": year, "read_this_year": db.read_in_year(year), **stats}
+            "lent": len(db.lent_out()), "goal": db.yearly_goal(), "year": year,
+            "read_this_year": db.read_in_year(year), **stats}
 
 
 class WishIn(BaseModel):
@@ -281,7 +282,46 @@ def get_book(book_id: int):
     book = db.get_book(book_id)
     if not book:
         raise HTTPException(404, "Book not found")
-    return book
+    return {**book, "loan": db.open_loan(book_id)}
+
+
+class LendIn(BaseModel):
+    borrower: str
+    lent_at: str = ""
+    note: str = ""
+
+    @field_validator("lent_at")
+    @classmethod
+    def _check_date(cls, v: str) -> str:
+        if v:
+            try:
+                date.fromisoformat(v)
+            except ValueError as e:
+                raise ValueError("lent_at must be a date like 2026-11-15") from e
+        return v
+
+
+@app.post("/api/books/{book_id}/lend", status_code=201)
+def lend(book_id: int, body: LendIn):
+    if not db.get_book(book_id):
+        raise HTTPException(404, "Book not found")
+    try:
+        return db.lend_book(book_id, body.borrower, body.lent_at, body.note)
+    except ValueError as e:
+        raise HTTPException(409 if "already" in str(e) else 422, str(e)) from e
+
+
+@app.post("/api/loans/{loan_id}/return")
+def return_loan(loan_id: int):
+    loan = db.return_loan(loan_id)
+    if not loan:
+        raise HTTPException(404, "Loan not found")
+    return loan
+
+
+@app.get("/api/loans")
+def loans():
+    return {"lent": db.lent_out(), "borrowers": db.borrowers(), "weeks": db.LOAN_WEEKS}
 
 
 @app.put("/api/books/{book_id}")

@@ -79,6 +79,17 @@ CREATE TABLE IF NOT EXISTS wishes (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Who has borrowed what (B34). A row with no returned_at is a book that is out right now.
+CREATE TABLE IF NOT EXISTS loans (
+    id          INTEGER PRIMARY KEY,
+    book_id     INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    borrower    TEXT NOT NULL,
+    lent_at     TEXT NOT NULL,             -- YYYY-MM-DD
+    returned_at TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_loans_book ON loans(book_id);
+
 -- Small key/value settings, such as the yearly reading goal (B35).
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -645,6 +656,74 @@ def wishlist_text() -> str:
             line += f" ({w['format'].lower()})"
         lines.append(line)
     return "\n".join(lines)
+
+
+LOAN_WEEKS = int(os.environ.get("BOOKSHELF_LOAN_WEEKS", "4"))   # a loan older than this is flagged overdue
+
+
+def _loan_row(r: sqlite3.Row) -> dict:
+    from datetime import date
+
+    d = dict(r)
+    try:
+        d["days_out"] = (date.today() - date.fromisoformat(d["lent_at"])).days
+    except ValueError:
+        d["days_out"] = 0
+    d["overdue"] = not d["returned_at"] and d["days_out"] > LOAN_WEEKS * 7
+    return d
+
+
+def open_loan(book_id: int) -> dict | None:
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM loans WHERE book_id = ? AND returned_at = '' ORDER BY id DESC LIMIT 1",
+                         (book_id,)).fetchone()
+    return _loan_row(r) if r else None
+
+
+def lend_book(book_id: int, borrower: str, lent_at: str = "", note: str = "") -> dict:
+    from datetime import date
+
+    borrower = (borrower or "").strip()
+    if not borrower:
+        raise ValueError("Who borrowed it?")
+    if open_loan(book_id):
+        raise ValueError("This book is already lent out")
+    with connect() as conn:
+        cur = conn.execute("INSERT INTO loans (book_id, borrower, lent_at, note) VALUES (?, ?, ?, ?)",
+                           (book_id, borrower, lent_at or date.today().isoformat(), note.strip()))
+        return _loan_row(conn.execute("SELECT * FROM loans WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+def return_loan(loan_id: int, returned_at: str = "") -> dict | None:
+    from datetime import date
+
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM loans WHERE id = ?", (loan_id,)).fetchone()
+        if not r:
+            return None
+        if not r["returned_at"]:
+            conn.execute("UPDATE loans SET returned_at = ? WHERE id = ?",
+                         (returned_at or date.today().isoformat(), loan_id))
+        return _loan_row(conn.execute("SELECT * FROM loans WHERE id = ?", (loan_id,)).fetchone())
+
+
+def lent_out() -> list[dict]:
+    """Every book that is out right now, longest-out first, with the book's title for the home screen."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT l.*, b.title, b.authors, b.cover_file, b.cover_url FROM loans l JOIN books b ON b.id = l.book_id"
+            " WHERE l.returned_at = '' ORDER BY l.lent_at, l.id").fetchall()
+    out = []
+    for r in rows:
+        d = _loan_row(r)
+        d["cover"] = f"/covers/{d['cover_file']}" if d.get("cover_file") else (d.get("cover_url") or "")
+        out.append(d)
+    return out
+
+
+def borrowers() -> list[str]:
+    with connect() as conn:
+        return [r[0] for r in conn.execute("SELECT DISTINCT borrower FROM loans ORDER BY borrower COLLATE NOCASE")]
 
 
 def count_missing_isbn() -> int:

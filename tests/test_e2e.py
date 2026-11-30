@@ -554,3 +554,19 @@ def test_wishlist_flow_from_search_to_bought_it(browser, server):
     sync_api.expect(pg.locator("h1")).to_have_text("Piranesi")
     pg.goto(f"{server}/#/wishlist")
     sync_api.expect(pg.locator("body")).to_contain_text("Nothing on the wishlist yet")
+
+
+def test_lend_a_book_shows_on_home_and_return_it(browser, server, add):
+    book = add("Dune", authors="Frank Herbert")
+    pg = open_page(browser, f"{server}/#/book/{book['id']}")
+    sync_api.expect(pg.locator("h1")).to_have_text("Dune")
+    pg.click("#moreBtn")
+    pg.click("#lendBtn")
+    pg.fill("#borrower", "Sam")
+    pg.click("#lendForm button[type=submit]")
+    sync_api.expect(pg.locator(".loancard")).to_contain_text("Lent to Sam")
+    pg.goto(f"{server}/#/")
+    sync_api.expect(pg.locator("body")).to_contain_text("With Sam")
+    pg.goto(f"{server}/#/book/{book['id']}")
+    pg.click("#returnBtn")
+    sync_api.expect(pg.locator(".loancard")).to_have_count(0)

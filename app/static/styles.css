@@ -375,3 +375,4 @@ h1, h2, .item .title, .grid .gt { font-family: var(--display); }
 .statrow .n { text-align: right; color: var(--muted); }
 .bigstat { text-align: center; }
 .bignum { font-family: var(--display); font-size: 2rem; font-weight: 700; color: var(--accent); }
+.loancard.overdue { border-color: var(--warn); background: var(--warn-soft); }

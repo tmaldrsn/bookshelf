@@ -178,14 +178,14 @@ except where a dependency is noted.
   background; when the network fails, search it in the browser with the same verdict
   rules as B01 and show "Offline, library as of 2:15 pm". Do not include location
   (owner rule 6). Depends on B01 for the verdict rules and B14 for the service worker.
-  Where: `app/static/sw.js`, `app/static/app.js`. STATUS: Not built.
+  Where: `app/static/sw.js`, `app/static/app.js`. STATUS: Done (4928aa0). Book pages and covers still need a connection; notes are not searched offline.
 - **B13** (P2, S) **Instant scan verdict and cached lookups.** A scan waits on three
   outbound lookups (10 s timeout each) before saying whether you own the book, even when
   the ISBN is already in the library. Build: answer from the library first (return the
   ownership result immediately, or split into two calls) and fetch details after; cache
   lookup results by ISBN in a new SQLite table with an expiry; reuse one HTTP client; back
   off when Google returns 429 (it did for an anonymous request during the audit). Where:
-  `app/main.py:568-578`, `app/lookup.py:21-22, 151-172`. STATUS: Not built.
+  `app/main.py:568-578`, `app/lookup.py:21-22, 151-172`. STATUS: Done (55cc2b0).
 - **B14** (P2, S) **Faster loading on a weak connection.** The service worker is
   network-first with no timeout; the 336 KB ZXing file isn't cached, so the first iPhone
   scan downloads it in the shop; no gzip; no cache headers, so updates can arrive stale.
@@ -193,7 +193,7 @@ except where a dependency is noted.
   icons and manifest; version the cache and show "New version, refresh"; add
   `GZipMiddleware`; long-lived `immutable` caching for `/covers` (file names are UUIDs)
   and `no-cache` for the shell files. Where: `app/static/sw.js`, `app/main.py:641-653`,
-  `app/static/index.html`. STATUS: Not built.
+  `app/static/index.html`. STATUS: Done (23f414b).
 - **B16** (P3, S) **Repeated work on every search miss and page.** When search has no
   FTS hit (the usual "not owned" case), the typo fallback reads every row and runs
   `difflib` in Python: 52 ms at 500 books, 190 ms at 2,000, on every keystroke.
@@ -201,7 +201,7 @@ except where a dependency is noted.
   cleared. Build: keep a title and author list in memory, refreshed after writes; use a
   faster matcher (for example `rapidfuzz`); cache config and invalidate on writes. Keep
   B01's stricter rules. Where: `app/db.py:304-323, 392-402`, `app/static/app.js:121, 210`.
-  STATUS: Not built.
+  STATUS: Done (43f7167). Used difflib cheap bounds and an in-memory catalog rather than adding rapidfuzz.
 
 ### C. Library and book pages
 

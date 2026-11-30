@@ -6,6 +6,43 @@ let stopScanner = null;
 let token = 0;          // bumped by every start and stop, so a start that finishes late can see it was cancelled
 let resumeFn = null;    // what to call to turn the camera back on after the app was in the background
 let paused = null;
+let track = null;       // the live video track, for torch and zoom
+let audio = null;       // one shared AudioContext for the success sound
+
+/** A short rising chirp. iPhones ignore navigator.vibrate, so this is the only feedback they get. */
+function beep() {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const t = audio.currentTime;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.frequency.setValueAtTime(880, t);
+    osc.frequency.exponentialRampToValueAtTime(1320, t + 0.12);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.2);
+  } catch { /* no audio: the vibration and the result screen still tell you */ }
+}
+
+/** What this camera can do: { torch: bool, zoom: {min, max, step} | null }. Empty when nothing is supported. */
+export function cameraControls() {
+  try {
+    const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+    return { torch: !!caps.torch, zoom: caps.zoom ? { min: caps.zoom.min, max: caps.zoom.max, step: caps.zoom.step || 0.1 } : null };
+  } catch { return { torch: false, zoom: null }; }
+}
+
+export async function setTorch(on) {
+  if (track) await track.applyConstraints({ advanced: [{ torch: on }] });
+}
+
+export async function setZoom(value) {
+  if (track) await track.applyConstraints({ advanced: [{ zoom: value }] });
+}
 
 function stopNow() {
   if (stopScanner) { try { stopScanner(); } catch { /* already stopped */ } stopScanner = null; }
@@ -16,6 +53,7 @@ export function stopCamera() {
   token++;
   resumeFn = null;
   paused = null;
+  track = null;
   stopNow();
 }
 
@@ -44,28 +82,35 @@ function loadScript(src) {
 
 const ISBN_BARCODE = /^97[89]\d{10}$/;
 
-/** Start the rear camera and call onCode(isbn13) once for the first book barcode seen. */
-export async function startScanner(video, onCode) {
+/** Start the rear camera and call onCode(isbn13) once for the first book barcode seen.
+    onOther(text) is told about a barcode that is not a book (a price tag, a food label), at most once per code. */
+export async function startScanner(video, onCode, onOther = () => {}) {
   const mine = ++token;
   const alive = () => mine === token;
   try {
-    await start(video, onCode, alive);
+    await start(video, onCode, alive, onOther);
   } catch (e) {
     if (alive()) throw e;   // a start that was cancelled in the meantime fails quietly
   }
 }
 
-async function start(video, onCode, alive) {
+async function start(video, onCode, alive, onOther) {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error(window.isSecureContext
       ? 'This browser cannot access the camera.'
       : 'The camera needs a secure (https) connection. Open the app through your https address, or type the ISBN below.');
   }
   let done = false;
+  const seenOther = new Set();
   const accept = (text) => {
-    if (done || !ISBN_BARCODE.test(text)) return;
+    if (done) return;
+    if (!ISBN_BARCODE.test(text)) {
+      if (text && !seenOther.has(text)) { seenOther.add(text); onOther(text); }
+      return;
+    }
     done = true;
     if (navigator.vibrate) navigator.vibrate(60);
+    beep();
     onCode(text);
   };
   const constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false };
@@ -143,6 +188,15 @@ function decodeCanvas(canvas, reader) {
 
 /** Decode a still photo (taken with the phone's own camera app, which focuses far better than a video feed). */
 export async function decodePhoto(file) {
+  // The browser's own detector is faster and often better on a sharp still; ZXing is the fallback.
+  if ('BarcodeDetector' in window) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const found = await new BarcodeDetector({ formats: ['ean_13', 'upc_a'] }).detect(bmp);
+      const hit = found.map((c) => c.rawValue).find((v) => ISBN_BARCODE.test(v));
+      if (hit) return hit;
+    } catch { /* fall through to ZXing */ }
+  }
   await loadScript('/static/vendor/zxing.min.js');
   const reader = zxingReader();
   const bmp = await createImageBitmap(file);
@@ -164,7 +218,7 @@ export async function decodePhoto(file) {
 /** Ask the camera for continuous autofocus (barcodes are small, so a soft image never decodes). */
 function focusContinuously(stream) {
   try {
-    const track = stream.getVideoTracks()[0];
+    track = stream.getVideoTracks()[0];
     const caps = track.getCapabilities ? track.getCapabilities() : {};
     const adv = {};
     if (caps.focusMode?.includes('continuous')) adv.focusMode = 'continuous';

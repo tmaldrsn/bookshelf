@@ -595,3 +595,26 @@ def test_series_page_from_the_book_page(browser, server, add):
     pg.goto(f"{server}/#/book/{book['id']}")
     pg.click("a[href^='#/library?q=Ann']")
     sync_api.expect(pg.locator("#gridItems a")).to_have_count(1)
+
+
+def test_scanner_torch_zoom_and_non_book_hint(browser, server):
+    script = """
+      const c = document.createElement('canvas'); c.width = 64; c.height = 48;
+      const stream = c.captureStream(5);
+      c.getContext('2d').fillRect(0, 0, 64, 48);
+      const track = stream.getVideoTracks()[0];
+      window.__applied = [];
+      track.getCapabilities = () => ({ torch: true, zoom: { min: 1, max: 4, step: 0.1 } });
+      track.applyConstraints = async (x) => { window.__applied.push(JSON.stringify(x)); };
+      navigator.mediaDevices.getUserMedia = async () => stream;
+      window.BarcodeDetector = class { static async getSupportedFormats() { return ['ean_13']; }
+        async detect() { return [{ rawValue: '5012345678900' }]; } };
+    """
+    pg = open_page(browser, f"{server}/#/scan", init_script=script)
+    sync_api.expect(pg.locator("#torchBtn")).to_be_visible()
+    sync_api.expect(pg.locator("#camHint")).to_contain_text("is not a book")
+    pg.click("#torchBtn")
+    assert pg.get_attribute("#torchBtn", "aria-pressed") == "true"
+    pg.fill("#zoomIn", "2")
+    pg.wait_for_function("window.__applied.some((x) => x.includes('zoom'))")
+    assert any('"torch":true' in x for x in pg.evaluate("window.__applied"))

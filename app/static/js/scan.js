@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { state } from './state.js';
 import { wishBanner, wireWishButtons } from './wishlist.js';
-import { cameraMessage, stopCamera, startScanner, decodePhoto, onCameraResume } from './scanner.js';
+import { cameraControls, setTorch, setZoom, cameraMessage, stopCamera, startScanner, decodePhoto, onCameraResume } from './scanner.js';
 import { bookItem, coverHTML, ownerOptions } from './ui.js';
 import { $, $$, esc, ICON_CAMERA, store, toast, view } from './util.js';
 
@@ -22,7 +22,11 @@ export async function renderBarcode(_m, params) {
     <div id="camwrap" class="camwrap">
       <video id="cam" playsinline muted></video>
       <div class="reticle"></div>
-      <p class="camhint">Point at the barcode on the back cover</p>
+      <p class="camhint" id="camHint">Point at the barcode on the back cover</p>
+      <div class="camtools hidden" id="camTools">
+        <button class="camtool hidden" id="torchBtn" type="button" aria-pressed="false" aria-label="Torch">Torch</button>
+        <input class="hidden" id="zoomIn" type="range" aria-label="Zoom">
+      </div>
     </div>
     <div class="actions" style="margin:12px 0 0"><button class="btn" id="photoBtn" type="button">${ICON_CAMERA} Take a photo of the barcode</button>
       <input id="photoIn" type="file" accept="image/*" capture="environment" hidden></div>
@@ -54,10 +58,37 @@ export async function renderBarcode(_m, params) {
     showScanResult(result, data, resume, target);
   }
 
+  let hintTimer = null;
+
+  /** Torch and zoom, only where this camera offers them (many Android phones; not iPhone Safari). */
+  function showCameraTools() {
+    if (!$('#camTools')) return;   // the user already left this page
+    const c = cameraControls();
+    $('#camTools').classList.toggle('hidden', !c.torch && !c.zoom);
+    $('#torchBtn').classList.toggle('hidden', !c.torch);
+    $('#torchBtn').setAttribute('aria-pressed', 'false');
+    $('#torchBtn').onclick = async () => {
+      const on = $('#torchBtn').getAttribute('aria-pressed') !== 'true';
+      try { await setTorch(on); $('#torchBtn').setAttribute('aria-pressed', String(on)); } catch { /* not supported after all */ }
+    };
+    const z = $('#zoomIn');
+    z.classList.toggle('hidden', !c.zoom);
+    if (c.zoom) {
+      Object.assign(z, { min: c.zoom.min, max: Math.min(c.zoom.max, c.zoom.min + 4), step: c.zoom.step, value: c.zoom.min });
+      z.oninput = () => { setZoom(Number(z.value)).catch(() => {}); };
+    }
+  }
+
   async function begin() {
     onCameraResume(begin);   // come back on after the app was in the background
     try {
-      await startScanner($('#cam'), handle);
+      await startScanner($('#cam'), handle, (text) => {
+        // Something was seen, but it is not a book (books start 978 or 979).
+        $('#camHint').textContent = `That barcode (${text.slice(0, 14)}) is not a book. Use the one starting 978 or 979.`;
+        clearTimeout(hintTimer);
+        hintTimer = setTimeout(() => { $('#camHint').textContent = 'Point at the barcode on the back cover'; }, 4000);
+      });
+      showCameraTools();
     } catch (e) {
       $('#camwrap').classList.add('hidden');
       result.innerHTML = `<div class="warnbox">${esc(cameraMessage(e))}</div>`;

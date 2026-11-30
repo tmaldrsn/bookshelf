@@ -32,7 +32,11 @@ export function route() {
   for (const [re, fn, tab] of routes) {
     const m = path.match(re);
     if (m) {
-      $$('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+      $$('.tabbar a').forEach((a) => {
+        const on = a.dataset.tab === tab;
+        a.classList.toggle('active', on);
+        if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      });
       const isList = fn === renderLibrary;
       state.restore = isList && viaPop && libraryScroll ? libraryScroll : null;
       viaPop = false;

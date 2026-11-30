@@ -42,3 +42,9 @@ def test_shell_files_are_revalidated_and_covers_are_immutable(client):
 def test_large_responses_are_gzipped(client):
     r = client.get("/static/styles.css", headers={"accept-encoding": "gzip"})
     assert r.headers.get("content-encoding") == "gzip"
+
+
+def test_native_search_clear_button_is_hidden_and_motion_is_respected():
+    css = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "::-webkit-search-cancel-button" in css
+    assert "prefers-reduced-motion: reduce" in css

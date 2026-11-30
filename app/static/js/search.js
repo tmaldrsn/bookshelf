@@ -3,21 +3,21 @@ import { api } from './api.js';
 import { CONFIG, loadConfig, state } from './state.js';
 import { asOf, searchOffline } from './offline.js';
 import { bookItem, errorHTML } from './ui.js';
-import { $, debounce, esc, view, ICON_CAMERA } from './util.js';
+import { $, debounce, esc, store, view, ICON_BARCODE } from './util.js';
 
 // ---------- Search (home) ----------
 
 export function renderSearch() {
   view.innerHTML = `
-    <div class="searchbox">
+    <div class="searchbox" role="search">
       <div class="field">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="q" type="search" placeholder="Do we own…? Title, author, ISBN" autocomplete="off"
+        <input id="q" type="search" placeholder="Do we own…? Title, author, ISBN" aria-label="Search your library" autocomplete="off"
                autocapitalize="off" spellcheck="false" enterkeyhint="search" value="${esc(state.q)}">
-        <button class="clear ${state.q ? '' : 'hidden'}" id="clear" aria-label="Clear">×</button>
+        <button class="clear ${state.q ? '' : 'hidden'}" id="clear" aria-label="Clear search">×</button>
+        <a class="scanin" href="#/scan" aria-label="Scan a barcode">${ICON_BARCODE}</a>
       </div>
     </div>
-    <a class="btn block" href="#/scan">${ICON_CAMERA} Scan a barcode</a>
     <div id="results" style="margin-top:14px"></div>`;
 
   const input = $('#q');
@@ -44,10 +44,28 @@ export function renderSearch() {
     }
   };
   input.addEventListener('input', debounce(run, 120));
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { rememberSearch(input.value); input.blur(); } });
+  results.addEventListener('click', (e) => { if (e.target.closest('a.item')) rememberSearch(input.value); });
+  results.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-recent]');
+    if (chip) { input.value = chip.dataset.recent; run(); }
+    if (e.target.closest('#clearRecent')) { store('recent', '[]'); run(); }
+  });
   clear.onclick = () => { input.value = ''; run(); input.focus(); };
   run();
   if (!state.q && matchMedia('(pointer: fine)').matches) input.focus();
+}
+
+const RECENT_MAX = 6;
+
+function recentSearches() {
+  try { return JSON.parse(store('recent') || '[]').filter((x) => typeof x === 'string'); } catch { return []; }
+}
+
+function rememberSearch(q) {
+  q = (q || '').trim();
+  if (q.length < 2) return;
+  store('recent', JSON.stringify([q, ...recentSearches().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, RECENT_MAX)));
 }
 
 /** Green only for an ISBN or main-title match; everything else is a suggestion. */
@@ -80,7 +98,7 @@ async function showHome(results, current = () => true) {
   await loadConfig();
   if (!current()) return;
   if (!CONFIG.count) {
-    results.innerHTML = `<div class="empty"><div class="big">📚</div>
+    results.innerHTML = `<div class="empty"><svg class="bigicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 5.2l3.8-1 3.2 15.5-3.8 1z" transform="translate(-1 0)"/></svg>
       <p>Your library is empty.</p>
       <p><a class="btn primary" href="#/scan">Scan a barcode</a></p>
       <p class="small">or <a href="#/add">add a book by hand</a></p></div>`;
@@ -96,6 +114,10 @@ async function showHome(results, current = () => true) {
     ? `<a class="verdict maybe" href="#/library?missing=1" style="text-decoration:none"><span class="mark">▮▯▮</span>
          <div>${CONFIG.missing_isbn} book${CONFIG.missing_isbn === 1 ? '' : 's'} still need a barcode scan
          <div class="sub">Tap to see them, then scan to fill in ISBN and edition</div></div></a>` : '';
-  results.innerHTML = `${nudge}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
+  const recents = recentSearches();
+  const recentHTML = recents.length
+    ? `<h2>Recent searches</h2><div class="recents">${recents.map((r) => `<button class="chipbtn" data-recent="${esc(r)}">${esc(r)}</button>`).join('')}
+         <button class="linkbtn" id="clearRecent">Clear</button></div>` : '';
+  results.innerHTML = `${nudge}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
     <h2>Recently added</h2><div class="list">${recent.map(bookItem).join('')}</div>`;
 }

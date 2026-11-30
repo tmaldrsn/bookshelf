@@ -10,7 +10,7 @@
   --accent-soft: #f1e3d6;
   --good: #2f7a46;
   --good-soft: #e1f2e6;
-  --warn: #9a6400;
+  --warn: #8a5a00;
   --warn-soft: #fbefd5;
   --bad: #b0352b;
   --bad-soft: #f9e1de;
@@ -118,10 +118,14 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .searchbox { position: sticky; top: 0; z-index: 5; padding: 8px 0 12px; background: var(--bg); }
 .searchbox .field { position: relative; }
 .searchbox input {
-  padding: 14px 44px 14px 46px; font-size: 18px; border-radius: 14px; box-shadow: var(--shadow);
+  padding: 14px 92px 14px 46px; font-size: 18px; border-radius: 14px; box-shadow: var(--shadow);
 }
 .searchbox .icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
-.searchbox .clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; width: 40px; height: 40px; color: var(--muted); font-size: 22px; cursor: pointer; }
+.searchbox input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+.searchbox .scanin { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; display: flex;
+  align-items: center; justify-content: center; color: var(--accent); }
+.searchbox .scanin svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.searchbox .clear { position: absolute; right: 48px; top: 50%; transform: translateY(-50%); border: 0; background: none; width: 40px; height: 40px; color: var(--muted); font-size: 22px; cursor: pointer; }
 
 .verdict {
   display: flex; align-items: center; gap: 12px;
@@ -168,7 +172,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .filters::-webkit-scrollbar { display: none; }
 .filters button {
   flex: none; border: 1px solid var(--border); background: var(--surface); border-radius: 999px;
-  padding: 6px 14px; font-weight: 600; font-size: .88rem; cursor: pointer;
+  padding: 6px 14px; min-height: 44px; font-weight: 600; font-size: .88rem; cursor: pointer;
 }
 .filters button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 14px 12px; }
@@ -297,3 +301,17 @@ details[open] summary::before { content: '▾ '; }
 .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; }
 .shelf a { min-width: 0; }
 .shelf .cover { width: 100%; height: auto; aspect-ratio: 2 / 3; font-size: .55rem; }
+
+/* Search extras and accessibility (B24, B25) */
+.recents { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.chipbtn { min-height: 44px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+  font-weight: 600; font-size: .88rem; cursor: pointer; }
+.bigicon { width: 56px; height: 56px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linejoin: round; }
+.btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  vertical-align: -4px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: -1px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

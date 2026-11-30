@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { state } from './state.js';
 import { cameraMessage, stopCamera, startScanner, decodePhoto, onCameraResume } from './scanner.js';
 import { bookItem, coverHTML, ownerOptions } from './ui.js';
-import { $, $$, esc, store, toast, view } from './util.js';
+import { $, $$, esc, ICON_CAMERA, store, toast, view } from './util.js';
 
 export async function renderBarcode(_m, params) {
   // ?book=ID means "this scan is for that specific record".
@@ -23,7 +23,7 @@ export async function renderBarcode(_m, params) {
       <div class="reticle"></div>
       <p class="camhint">Point at the barcode on the back cover</p>
     </div>
-    <div class="actions" style="margin:12px 0 0"><button class="btn" id="photoBtn" type="button">📷 Take a photo of the barcode</button>
+    <div class="actions" style="margin:12px 0 0"><button class="btn" id="photoBtn" type="button">${ICON_CAMERA} Take a photo of the barcode</button>
       <input id="photoIn" type="file" accept="image/*" capture="environment" hidden></div>
     <form class="row" id="isbnForm" style="margin:12px 0">
       <input id="isbnIn" type="text" inputmode="numeric" placeholder="…or type the ISBN" autocomplete="off">

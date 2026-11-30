@@ -76,14 +76,15 @@ export async function renderBook(m) {
     };
   }
   const menu = $('#moreMenu');
+  const moreBtn = $('#moreBtn');
   const setMenu = (open) => {
     menu.classList.toggle('hidden', !open);
-    $('#moreBtn').setAttribute('aria-expanded', String(open));
+    moreBtn.setAttribute('aria-expanded', String(open));   // captured, so a late click after leaving the page is harmless
   };
-  $('#moreBtn').onclick = (e) => { e.stopPropagation(); setMenu(menu.classList.contains('hidden')); };
+  moreBtn.onclick = (e) => { e.stopPropagation(); setMenu(menu.classList.contains('hidden')); };
   menu.onclick = () => setMenu(false);
   document.addEventListener('click', () => setMenu(false), { once: true });
-  view.onkeydown = (e) => { if (e.key === 'Escape') { setMenu(false); $('#moreBtn').focus(); } };
+  view.onkeydown = (e) => { if (e.key === 'Escape') { setMenu(false); moreBtn.focus(); } };
   // Back goes to the previous screen inside the app; opened directly, it goes to the Library instead of leaving.
   $('#backLink').onclick = (e) => { if (state.nav > 0) { e.preventDefault(); history.back(); } };
   const sendPhoto = async (file) => {

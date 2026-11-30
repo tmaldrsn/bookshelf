@@ -444,3 +444,28 @@ def test_book_page_has_edit_on_top_overflow_menu_and_folded_description(browser,
     pg.click("#moreBtn")
     pg.click("#del")
     sync_api.expect(pg.locator("h1")).to_have_text("Library")
+
+
+def test_search_box_polish_and_accessibility(browser, server, add):
+    add("Dune", authors="Frank Herbert")
+    pg = open_page(browser, server)
+    sync_api.expect(pg.locator("#q")).to_be_visible()
+    assert pg.get_attribute("#q", "aria-label") == "Search your library"
+    assert pg.get_attribute(".tabbar a.active", "aria-current") == "page"
+    assert pg.locator(".tabbar a[aria-current]").count() == 1
+    sync_api.expect(pg.locator(".scanin")).to_be_visible()
+    # recent searches: remembered on Enter, shown when the box is empty, tappable
+    pg.fill("#q", "dune")
+    pg.press("#q", "Enter")
+    pg.fill("#q", "")
+    sync_api.expect(pg.locator("[data-recent='dune']")).to_be_visible()
+    pg.click("[data-recent='dune']")
+    sync_api.expect(pg.locator(".verdict.own")).to_be_visible()
+    # touch targets and no emoji icons
+    pg.goto(f"{server}/#/library")
+    sync_api.expect(pg.locator("#ownerFilters button").first).to_be_visible()
+    assert all(b["height"] >= 44 for b in pg.eval_on_selector_all(
+        "#ownerFilters button", "els => els.map(e => e.getBoundingClientRect().toJSON())"))
+    pg.goto(f"{server}/#/scan")
+    sync_api.expect(pg.locator("#photoBtn")).to_be_visible()
+    assert "📷" not in pg.inner_text("#photoBtn")

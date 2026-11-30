@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import io
+import ipaddress
 import json
 import os
 import re
+import socket
 import time
 import uuid
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from PIL import Image, ImageOps
@@ -290,17 +293,65 @@ def _save_cover_bytes(data: bytes) -> str:
     return name
 
 
+MAX_COVER_BYTES = 10 * 1024 * 1024
+MAX_REDIRECTS = 5
+
+
+async def _is_public(host: str) -> bool:
+    """True only when every address this host resolves to is a public one: never loopback, private, link-local
+    (including the cloud metadata address) or reserved ranges."""
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+
+
+async def _fetch_image(url: str) -> bytes | None:
+    """GET an image from a public http(s) address. Redirects are followed by hand so every hop is checked; only
+    image content types are accepted, and the body is cut off at MAX_COVER_BYTES. Returns None on any refusal."""
+    client = _client()
+    for _ in range(MAX_REDIRECTS + 1):
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or not await _is_public(parts.hostname):
+            return None
+        async with client.stream("GET", url, follow_redirects=False) as r:
+            if r.is_redirect:
+                url = urljoin(url, r.headers.get("location", ""))
+                continue
+            if r.status_code != 200:
+                return None
+            if not r.headers.get("content-type", "").split(";")[0].strip().lower().startswith("image/"):
+                return None
+            try:
+                if int(r.headers.get("content-length") or 0) > MAX_COVER_BYTES:
+                    return None
+            except ValueError:
+                return None
+            body = bytearray()
+            async for chunk in r.aiter_bytes():
+                body += chunk
+                if len(body) > MAX_COVER_BYTES:
+                    return None
+            return bytes(body)
+    return None
+
+
 async def download_cover(url: str) -> str:
-    """Fetch a remote cover and cache it locally. Returns the filename or ''."""
+    """Fetch a remote cover and cache it locally. Returns the filename or ''. Safe against being pointed at the
+    server's own network (B59): see _fetch_image."""
     if not url.startswith(("http://", "https://")):
         return ""
     if "covers.openlibrary.org" in url and "default=false" not in url:
         url += ("&" if "?" in url else "?") + "default=false"
     try:
-        r = await _client().get(url)
-        r.raise_for_status()
-        return await asyncio.to_thread(_save_cover_bytes, r.content)
-    except Exception:
+        data = await _fetch_image(url)
+        return await asyncio.to_thread(_save_cover_bytes, data) if data else ""
+    except Exception:  # noqa: BLE001 - a cover that can't be fetched is simply skipped
         return ""
 
 

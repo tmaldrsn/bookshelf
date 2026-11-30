@@ -2,9 +2,20 @@
 import { CONFIG } from './state.js';
 import { esc } from './util.js';
 
+// A cover that fails to load turns into the title placeholder. One listener for every image (no inline handlers,
+// so the Content-Security-Policy can forbid inline script). Errors do not bubble, hence the capture phase.
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || img.dataset.title === undefined) return;
+  const div = document.createElement('div');
+  div.className = `${[...img.classList].join(' ')} placeholder`;
+  div.textContent = img.dataset.title;
+  img.replaceWith(div);
+}, true);
+
 export function coverHTML(b, cls = 'cover') {
   const src = b.cover || b.cover_url;
-  if (src) return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'${cls} placeholder',textContent:${esc(JSON.stringify(b.title || ''))}}))">`;
+  if (src) return `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" data-title="${esc(b.title || '')}">`;
   return `<div class="${cls} placeholder">${esc(b.title)}</div>`;
 }
 

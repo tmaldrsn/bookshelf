@@ -56,6 +56,9 @@ def browser():
 
 
 def open_page(browser, url, init_script=None, **ctx_opts):
+    # Playwright's wait_for_function evaluates strings with eval(), which the app's Content-Security-Policy forbids,
+    # so the policy is bypassed here; the one test about the policy itself opts back in.
+    ctx_opts.setdefault("bypass_csp", True)
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, **ctx_opts)
     if init_script:
         ctx.add_init_script(init_script)
@@ -662,3 +665,25 @@ def test_home_warns_when_there_is_no_backup_and_shows_the_age_when_there_is(brow
     pg = open_page(browser, server)
     sync_api.expect(pg.locator("p.small.muted", has_text="Last backup today")).to_be_visible()
     assert pg.locator("[role=alert]").count() == 0
+
+
+def test_no_screen_breaks_the_content_security_policy(browser, server, add):
+    book = add("Dune", authors="Frank Herbert", cover_url="https://img.invalid/missing.jpg")
+    pg = open_page(browser, server, bypass_csp=False, init_script="""
+      window.__csp = [];
+      document.addEventListener('securitypolicyviolation',
+        (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));""")
+    for route in ("#/", "#/library", f"#/book/{book['id']}", f"#/book/{book['id']}/edit", "#/stats", "#/wishlist",
+                  "#/add", "#/scan"):
+        pg.goto(f"{server}/{route}")
+        pg.wait_for_timeout(400)
+    pg.evaluate("import('/static/js/scanner.js').then(() => 0)")   # the module loads under the policy
+    pg.goto(f"{server}/#/library?view=list")
+    sync_api.expect(pg.locator(".item .placeholder")).to_be_visible()   # the broken cover fell back to its title
+    # the ZXing fallback is a classic script: it must load and run under script-src 'self'
+    pg.evaluate("new Promise((res, rej) => { const s = document.createElement('script');"
+                " s.src = '/static/vendor/zxing.min.js'; s.onload = res; s.onerror = rej;"
+                " document.head.appendChild(s); })")
+    assert pg.evaluate("typeof ZXing") == "object"
+    assert pg.evaluate("window.__csp") == []
+    assert pg.js_errors == []

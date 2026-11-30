@@ -68,3 +68,15 @@ def test_manifest_has_shortcuts_share_target_id_scope_and_a_maskable_icon():
     assert m["share_target"]["action"] == "/share"
     maskable = [i for i in m["icons"] if i.get("purpose") == "maskable"]
     assert maskable and (STATIC / maskable[0]["src"].removeprefix("/static/")).exists()
+
+
+def test_security_headers_and_no_inline_script(client):
+    r = client.get("/")
+    csp = r.headers["content-security-policy"]
+    assert "script-src 'self'" in csp and "'unsafe-inline'" not in csp.split("style-src-attr")[0]
+    assert "frame-ancestors 'none'" in csp
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["referrer-policy"] == "no-referrer"
+    assert client.get("/api/health").headers["x-content-type-options"] == "nosniff"
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "<script>" not in html and " onclick=" not in html
+    assert "onerror=" not in (STATIC / "js" / "ui.js").read_text(encoding="utf-8")

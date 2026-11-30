@@ -134,6 +134,23 @@ async def validation_error(_request: Request, exc: RequestValidationError):
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
+# Scripts, connections and frames are locked to this app. Inline style attributes are still allowed (about 70 of them
+# build the layout); inline <script> and event-handler attributes are not. Covers may come from any https site.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; "
+       "img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; "
+       "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+    return resp
+
+
 @app.middleware("http")
 async def cache_headers(request: Request, call_next):
     """Covers never change under a given name; the app shell must always be revalidated so updates arrive."""

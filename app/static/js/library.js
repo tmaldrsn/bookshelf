@@ -80,7 +80,7 @@ export async function renderLibrary(_m, params) {
         <button class="btn block" id="resetFilters" style="margin-top:12px">Clear filters</button>
       </div>
     </div>
-    <p class="small muted" style="margin-top:24px;text-align:center"><a href="/api/export.csv">Export CSV</a> ·
+    <p class="small muted" style="margin-top:24px;text-align:center"><a href="#/stats">Stats</a> · <a href="/api/export.csv">Export CSV</a> ·
       <button class="themebtn" id="themeBtn"></button></p>`;
   const themes = ['system', 'light', 'dark'];
   const showTheme = () => { $('#themeBtn').textContent = `Theme: ${store('theme') || 'system'}`; };

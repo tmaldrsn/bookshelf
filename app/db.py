@@ -65,6 +65,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(
     tokenize = 'unicode61 remove_diacritics 2'
 );
 
+-- Small key/value settings, such as the yearly reading goal (B35).
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 -- Online lookup results by ISBN, so a repeat scan never waits on the network (B13).
 CREATE TABLE IF NOT EXISTS lookup_cache (
     isbn       TEXT PRIMARY KEY,
@@ -459,6 +465,73 @@ def count_books(owner: str = "", tag: str = "", location: str = "", missing_isbn
                             condition)
     with connect() as conn:
         return conn.execute(f"SELECT COUNT(*) FROM books{clause}", args).fetchone()[0]
+
+
+def get_setting(key: str, default: str = "") -> str:
+    with connect() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
+
+
+def yearly_goal() -> int:
+    try:
+        return max(0, int(get_setting("yearly_goal", "0")))
+    except ValueError:
+        return 0
+
+
+def read_in_year(year: int) -> int:
+    with connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM books WHERE substr(read_at, 1, 4) = ?", (str(year),)).fetchone()[0]
+
+
+def _top(counter: dict[str, int], n: int = 10) -> list[dict]:
+    ranked = sorted(counter.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+    return [{"name": k, "count": v} for k, v in ranked[:n]]
+
+
+def stats() -> dict:
+    """Counts for the stats page. Copies are not multiplied in: this counts titles on the shelf."""
+    owners: dict[str, int] = {}
+    formats: dict[str, int] = {}
+    decades: dict[str, int] = {}
+    authors: dict[str, int] = {}
+    tags: dict[str, int] = {}
+    years: dict[str, dict] = {}
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT owner, format, published_year, authors, tags, page_count, read_at FROM books").fetchall()
+    for r in rows:
+        owners[r["owner"] or "Nobody"] = owners.get(r["owner"] or "Nobody", 0) + 1
+        if r["format"]:
+            formats[r["format"]] = formats.get(r["format"], 0) + 1
+        year = (r["published_year"] or "")[:4]
+        if year.isdigit():
+            dec = f"{year[:3]}0s"
+            decades[dec] = decades.get(dec, 0) + 1
+        first = _first_author(r["authors"])
+        if first:
+            authors[first] = authors.get(first, 0) + 1
+        for t in (r["tags"] or "").split(","):
+            if t:
+                tags[t] = tags.get(t, 0) + 1
+        if (r["read_at"] or "")[:4].isdigit():
+            y = years.setdefault(r["read_at"][:4], {"year": r["read_at"][:4], "books": 0, "pages": 0})
+            y["books"] += 1
+            y["pages"] += r["page_count"] or 0
+    return {
+        "total": len(rows), "read": sum(y["books"] for y in years.values()),
+        "owners": _top(owners), "formats": _top(formats),
+        "decades": [{"name": k, "count": decades[k]} for k in sorted(decades)],
+        "authors": _top(authors), "tags": _top(tags),
+        "years": sorted(years.values(), key=lambda y: y["year"], reverse=True),
+        "goal": yearly_goal(),
+    }
 
 
 def count_missing_isbn() -> int:

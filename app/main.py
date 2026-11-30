@@ -143,7 +143,24 @@ async def _read_upload(file: UploadFile) -> bytes:
 def config():
     stats = {k: list(v) if isinstance(v, list) else v for k, v in db.summary().items()}
     stats["owners"] = list(dict.fromkeys([*OWNERS, *stats["owners"]]))
-    return {"formats": FORMATS, "conditions": db.CONDITIONS, **stats}
+    year = date.today().year
+    return {"formats": FORMATS, "conditions": db.CONDITIONS, "goal": db.yearly_goal(), "year": year,
+            "read_this_year": db.read_in_year(year), **stats}
+
+
+@app.get("/api/stats")
+def stats():
+    return {**db.stats(), "this_year": date.today().year}
+
+
+class Goal(BaseModel):
+    goal: int = Field(ge=0, le=1000)
+
+
+@app.put("/api/goal")
+def set_goal(body: Goal):
+    db.set_setting("yearly_goal", str(body.goal))
+    return {"goal": body.goal}
 
 
 @app.get("/api/snapshot")

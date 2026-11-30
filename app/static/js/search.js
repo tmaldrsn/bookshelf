@@ -118,6 +118,10 @@ async function showHome(results, current = () => true) {
   const recentHTML = recents.length
     ? `<h2>Recent searches</h2><div class="recents">${recents.map((r) => `<button class="chipbtn" data-recent="${esc(r)}">${esc(r)}</button>`).join('')}
          <button class="linkbtn" id="clearRecent">Clear</button></div>` : '';
-  results.innerHTML = `${nudge}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
+  const goalHTML = CONFIG.goal
+    ? `<a class="card goalcard" href="#/stats"><div><strong>${CONFIG.read_this_year} of ${CONFIG.goal}</strong> books read in ${CONFIG.year}</div>
+         <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${CONFIG.goal}" aria-valuenow="${Math.min(CONFIG.read_this_year, CONFIG.goal)}"
+              aria-label="Reading goal"><span style="width:${Math.min(100, Math.round((100 * CONFIG.read_this_year) / CONFIG.goal))}%"></span></div></a>` : '';
+  results.innerHTML = `${nudge}${goalHTML}${recentHTML}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
     <h2>Recently added</h2><div class="list">${recent.map(bookItem).join('')}</div>`;
 }

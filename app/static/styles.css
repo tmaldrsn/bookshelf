@@ -365,3 +365,11 @@ h1, h2, .item .title, .grid .gt { font-family: var(--display); }
 }
 
 .purchase summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+
+/* Stats (B35) */
+.goalcard { display: block; text-decoration: none; color: inherit; margin-bottom: 12px; }
+.bar { height: 10px; border-radius: 5px; background: var(--surface-2); margin-top: 8px; overflow: hidden; }
+.bar > span { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
+.statrow { display: grid; grid-template-columns: minmax(70px, 30%) 1fr 36px; gap: 8px; align-items: center; padding: 4px 0; font-size: .9rem; }
+.statrow .bar { margin: 0; }
+.statrow .n { text-align: right; color: var(--muted); }

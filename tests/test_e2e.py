@@ -512,3 +512,17 @@ def test_wide_screen_shows_list_and_book_side_by_side_and_slash_focuses_search(b
     # narrow screens keep the single-pane flow
     pg.set_viewport_size({"width": 390, "height": 844})
     sync_api.expect(pg.locator("#detail")).to_be_hidden()
+
+
+
+def test_stats_page_and_goal_card_render(browser, server, add):
+    from datetime import date
+
+    add("Dune", authors="Frank Herbert", read_at=f"{date.today().year}-01-02")
+    pg = open_page(browser, f"{server}/#/stats")
+    sync_api.expect(pg.locator("h1")).to_have_text("Stats")
+    pg.fill("#goal", "5")
+    pg.click("#goalForm button")
+    sync_api.expect(pg.locator("[role=progressbar]").first).to_be_visible()
+    pg.goto(f"{server}/#/")
+    sync_api.expect(pg.locator(".goalcard")).to_contain_text("1 of 5")

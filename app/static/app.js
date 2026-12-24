@@ -419,7 +419,7 @@ function bookForm(b) {
     <div class="grid2">
       <div class="field"><label for="f_owner">Owner</label><select id="f_owner" name="owner">${ownerOptions(b.owner)}</select></div>
       <div class="field"><label for="f_format">Format</label><select id="f_format" name="format">
-        <option value="">—</option>${CONFIG.formats.map((x) => `<option ${x === b.format ? 'selected' : ''}>${esc(x)}</option>`).join('')}
+        <option value="">—</option>${[...new Set([...CONFIG.formats, ...(b.format ? [b.format] : [])])].map((x) => `<option ${x === b.format ? 'selected' : ''}>${esc(x)}</option>`).join('')}
       </select></div>
     </div>
     <div class="field"><label for="f_copies">Copies</label>

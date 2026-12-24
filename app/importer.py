@@ -42,13 +42,22 @@ TEXT_FIELDS = [f for f in db.FIELDS if f not in ("page_count", "tags", "copies",
 
 
 def _dupes(row: dict) -> list[dict]:
-    found = db.find_existing(row["title"], row.get("authors", ""), row.get("isbn13", ""), row.get("isbn10", ""))
+    found = db.find_existing(row["title"], row.get("authors", ""), row.get("isbn13", ""), row.get("isbn10", ""),
+                             row.get("series_number", ""))
     if found and row.get("isbn13"):
         # A different ISBN means a different edition you also own. A record without one is the same book, not scanned yet.
         i13, i10 = db.normalize_isbns(row.get("isbn13", ""), row.get("isbn10", ""))
         found = [d for d in found if (i13 and d["isbn13"] == i13) or (i10 and not d["isbn13"] and d["isbn10"] == i10)
                  or not (d["isbn13"] or d["isbn10"])]
     return found
+
+
+def _unsure(row: dict) -> str:
+    """A note about a book that is kept, though the library has one that could be the same. '' if there is none."""
+    for _, b in db.similar_books(row["title"], row.get("authors", ""), row.get("series_number", "")):
+        if not (row.get("isbn13") and b["isbn13"]):  # two ISBNs settle it
+            return f"{row['title']}: kept next to “{b['title']}”, which could be the same book"
+    return ""
 
 
 def decode(data: bytes) -> str:
@@ -206,13 +215,15 @@ async def import_rows(rows: list[dict], *, dry_run: bool, **options) -> dict:
 
 async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
                        owner: str = "", location: str = "", full: bool = False) -> dict:
-    stats = {"added": 0, "skipped": 0, "enriched": 0, "unmatched": 0, "warnings": []}
+    stats = {"added": 0, "skipped": 0, "enriched": 0, "unmatched": 0, "warnings": [], "skipped_titles": []}
     sem = asyncio.Semaphore(4)
 
     for row in rows:
+        await asyncio.sleep(0)  # a long file must not keep the other phone waiting
         if not row.get("title"):
             print("  ! skipped a row with no title")
             stats["skipped"] += 1
+            stats["skipped_titles"].append("(a row without a title)")
             continue
         row.setdefault("owner", owner) if owner else None
         row.setdefault("location", location) if location else None
@@ -225,6 +236,7 @@ async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
         if dupes:
             print(f"  = already have: {label}")
             stats["skipped"] += 1
+            stats["skipped_titles"].append(label)
             continue
 
         note = ""
@@ -249,9 +261,13 @@ async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
             if row.get("isbn13") and _dupes(row):
                 print(f"  = already have: {label}")
                 stats["skipped"] += 1
+                stats["skipped_titles"].append(label)
                 continue
 
         print(f"  + {label}" + (f"  [{note}]" if note else ""))
+        if warning := _unsure(row):
+            print(f"    ! {warning}")
+            stats["warnings"].append(warning)
         stats["added"] += 1
         if not dry_run and row.get("cover_url", "").startswith("http"):
             name = await lookup.download_cover(row["cover_url"])

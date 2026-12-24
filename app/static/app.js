@@ -312,11 +312,13 @@ async function renderLibrary(_m, params) {
       fd.append('dry_run', dry);
       return api('/api/import', { method: 'POST', body: fd });
     };
+    const list = (head, lines) => (lines.length
+      ? `\n\n${head}\n${lines.slice(0, 6).map((l) => `• ${l}`).join('\n')}${lines.length > 6 ? `\n…and ${lines.length - 6} more` : ''}` : '');
     try {
       toast('Checking file…');
       const p = await post(true);
       if (!p.added) { toast(`Nothing new: ${p.skipped} already in your library`); return; }
-      if (!confirm(`Add ${p.added} book${p.added === 1 ? '' : 's'} from ${file.name}? (${p.skipped} already in your library or skipped.)${p.warnings.length ? `\n\nCheck these first:\n${p.warnings.slice(0, 5).join('\n')}${p.warnings.length > 5 ? `\n…and ${p.warnings.length - 5} more` : ''}` : ''}`)) return;
+      if (!confirm(`Add ${p.added} book${p.added === 1 ? '' : 's'} from ${file.name}?${list('Already in your library, will be skipped:', p.skipped_titles)}${list('Please check:', p.warnings)}`)) return;
       toast('Importing…');
       const r = await post(false);
       toast(`Added ${r.added}, skipped ${r.skipped}`);
@@ -805,6 +807,7 @@ async function renderBarcode(_m, params) {
       // The user said which record this is, so offer exactly that one, whatever the title lookup returned.
       data.candidates = data.exact.some((b) => b.id === target.id) ? [] : [target];
       data.other_editions = [];
+      data.similar = [];
     }
     showScanResult(result, data, resume, target);
   }
@@ -885,6 +888,11 @@ function showScanResult(result, data, resume, target) {
   if (data.other_editions.length) {
     html += `<div class="warnbox" style="margin-bottom:10px">You own a different edition:
       ${data.other_editions.map((o) => `<a href="#/book/${o.id}">${esc(o.title)}</a>${o.edition ? ` (${esc(o.edition)})` : ''}`).join(', ')}</div>`;
+  }
+
+  if (data.similar.length) {
+    html += `<div class="warnbox" style="margin-bottom:10px">You have a similar title:
+      ${data.similar.map((o) => `<a href="#/book/${o.id}">${esc(o.title)}</a>`).join(', ')}</div>`;
   }
 
   // Adding a brand-new record is the fallback, tucked away when a match was offered.

@@ -482,6 +482,9 @@ function wireForm(onSubmit) {
 
 function fillForm(b) {
   const form = $('#bookForm');
+  // Autofilled a second time: take back what the first one put in, unless it was changed by hand.
+  for (const [k, f] of form.autofilled || []) if (form.elements[k].value === f.after) form.elements[k].value = f.before;
+  const before = new Map([...form.elements].filter((el) => el.name).map((el) => [el.name, el.value]));
   for (const [k, v] of Object.entries(b)) {
     const el = form.elements[k];
     if (!el || v == null || v === '') continue;
@@ -495,6 +498,8 @@ function fillForm(b) {
       el.value = v;
     }
   }
+  form.autofilled = [...before].filter(([k, v]) => form.elements[k].value !== v)
+    .map(([k, v]) => [k, { before: v, after: form.elements[k].value }]);
   $('#coverPrev').innerHTML = coverHTML({ cover: b.cover_url, title: b.title });
 }
 

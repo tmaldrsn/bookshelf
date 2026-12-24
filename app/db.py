@@ -59,6 +59,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(
 
 # bm25 weights, same order as the FTS columns above.
 FTS_WEIGHTS = "10.0, 3.0, 6.0, 4.0, 10.0, 2.0, 1.0, 1.0, 1.0"
+# What can answer "do we own this?". Notes can't: they mention books you don't have.
+OWNED_COLUMNS = "title subtitle authors series isbn tags publisher edition"
 
 
 def init() -> None:
@@ -317,7 +319,7 @@ def search(q: str, limit: int = 25) -> list[dict]:
 
         tokens = re.findall(r"\w+", q.lower())
         if tokens:
-            match = " ".join(_fts_token(t) for t in tokens)
+            match = f"{{{OWNED_COLUMNS}}} : ({' '.join(_fts_token(t) for t in tokens)})"
             rows = conn.execute(
                 f"SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
                 f" WHERE books_fts MATCH ? ORDER BY bm25(books_fts, {FTS_WEIGHTS}) LIMIT ?",
@@ -328,6 +330,20 @@ def search(q: str, limit: int = 25) -> list[dict]:
 
         # Fuzzy fallback: handles misspellings like "harry poter".
         return [row_to_dict(r) for r in _fuzzy(conn, q, limit)]
+
+
+def search_notes(q: str, limit: int = 25) -> list[dict]:
+    """Books whose notes mention every word. Says nothing about owning a book by that name."""
+    tokens = re.findall(r"\w+", (q or "").lower())
+    if not tokens:
+        return []
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
+            " WHERE books_fts MATCH ? ORDER BY bm25(books_fts) LIMIT ?",
+            (f"notes : ({' '.join(_fts_token(t) for t in tokens)})", limit),
+        ).fetchall()
+        return [row_to_dict(r) for r in rows]
 
 
 def _fuzzy(conn: sqlite3.Connection, q: str, limit: int) -> list[sqlite3.Row]:

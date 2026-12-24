@@ -95,8 +95,9 @@ def config():
 
 
 @app.get("/api/search")
-def search(q: str = "", limit: int = 25):
-    return db.search(q, min(limit, 100))
+def search(q: str = "", limit: int = 25, notes: bool = False):
+    """Books we own that match, or with notes=true the ones whose notes mention the words."""
+    return (db.search_notes if notes else db.search)(q, min(limit, 100))
 
 
 @app.get("/api/books")

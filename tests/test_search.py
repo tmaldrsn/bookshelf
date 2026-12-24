@@ -73,5 +73,18 @@ class NumberTests(LibraryCase):
         self.assertEqual(self.titles("bleach 10"), ["Bleach, Vol. 10"])
 
 
+class NotesTests(LibraryCase):
+    def setUp(self):
+        super().setUp()
+        db.create_book({"title": "1984", "authors": "George Orwell", "notes": "Ann also wants Brave New World"})
+
+    def test_a_title_mentioned_in_notes_is_not_owned(self):
+        self.assertEqual(self.titles("brave new world"), [])
+
+    def test_notes_can_still_be_searched(self):
+        self.assertEqual([b["title"] for b in db.search_notes("brave new world")], ["1984"])
+        self.assertEqual(db.search_notes("george orwell"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

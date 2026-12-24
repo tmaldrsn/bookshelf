@@ -187,6 +187,7 @@ function renderSearch() {
     if (!q) return showHome(results);
     try {
       const books = await api(`/api/search?q=${encodeURIComponent(q)}`);
+      const noted = books.length ? [] : await api(`/api/search?notes=true&q=${encodeURIComponent(q)}`);
       if (input.value.trim() !== q) return; // a newer search is in flight
       results.innerHTML = books.length
         ? `<div class="verdict own"><span class="mark">✓</span><div>You own ${books.length === 1 ? 'this' : `${books.length} matches`}
@@ -194,7 +195,8 @@ function renderSearch() {
            <div class="list">${books.map(bookItem).join('')}</div>`
         : `<div class="verdict none"><span class="mark">✗</span><div>Not in your library
              <div class="sub">No title, author or ISBN matches “${esc(q)}”</div></div></div>
-           <a class="btn block" href="#/add?q=${encodeURIComponent(q)}">Look it up &amp; add it</a>`;
+           <a class="btn block" href="#/add?q=${encodeURIComponent(q)}">Look it up &amp; add it</a>
+           ${noted.length ? `<h2>Mentioned in your notes</h2><div class="list">${noted.map(bookItem).join('')}</div>` : ''}`;
     } catch (e) {
       results.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     }

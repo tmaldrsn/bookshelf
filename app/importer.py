@@ -82,7 +82,10 @@ def parse_rows(text: str, is_json: bool) -> list[dict]:
         text = text.lstrip("\ufeff")
         header = text.partition("\n")[0]
         delimiter = max(",;\t", key=header.count)  # Excel uses ; in much of Europe
-        rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter))
+        try:
+            rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter))
+        except csv.Error as e:
+            raise ValueError(str(e)) from e
     return [normalize_row(r) for r in rows if isinstance(r, dict)]
 
 
@@ -273,6 +276,13 @@ async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
         stats["added"] += 1
         if not dry_run and row.get("cover_url", "").startswith("http"):
             name = await lookup.download_cover(row["cover_url"])
+            if _dupes(row):  # added on the other phone while the cover was loading
+                lookup.delete_cover(name)
+                print(f"  = already have: {label}")
+                stats["added"] -= 1
+                stats["skipped"] += 1
+                stats["skipped_titles"].append(label)
+                continue
             if name:
                 row["cover_file"] = name
         db.create_book(row)
@@ -293,7 +303,11 @@ def main(argv: list[str] | None = None) -> int:
 
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to cp1252
     db.init()
-    rows = load_rows(args.file)
+    try:
+        rows = load_rows(args.file)
+    except (OSError, ValueError) as e:
+        print(f"Could not read {args.file}: {e}", file=sys.stderr)
+        return 1
     print(f"Read {len(rows)} rows from {args.file}" + (" (dry run)" if args.dry_run else ""))
     try:
         stats = asyncio.run(import_rows(rows, enrich=args.enrich or args.full, dry_run=args.dry_run,

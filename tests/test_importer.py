@@ -4,8 +4,9 @@ import asyncio
 import contextlib
 import io
 import unittest
+from unittest import mock
 
-from app import db, importer, main
+from app import db, importer, lookup, main
 from tests.test_search import LibraryCase
 
 
@@ -34,6 +35,22 @@ class IsbnTests(LibraryCase):
         rows = importer.parse_rows('title,isbn\nA,978-0-14-143958-7\nB,"=""0553380168"""\n', False)
         self.assertEqual(run(rows)["warnings"], [])
         self.assertEqual({b["isbn13"] for b in db.list_books()}, {"9780141439587", "9780553380163"})
+
+
+class TwiceTests(LibraryCase):
+    def test_two_imports_of_the_same_file_at_once(self):
+        async def slow_cover(url):
+            await asyncio.sleep(0.001)
+            return ""
+
+        async def both():
+            files = [[{"title": f"Book {i}", "cover_url": "http://covers/x.jpg"} for i in range(8)] for _ in range(2)]
+            return await asyncio.gather(*(importer.import_rows(f, enrich=False, dry_run=False) for f in files))
+
+        with mock.patch.object(lookup, "download_cover", slow_cover), contextlib.redirect_stdout(io.StringIO()):
+            first, second = asyncio.run(both())
+        self.assertEqual(db.count_books(), 8)
+        self.assertEqual((first["added"] + second["added"], first["skipped"] + second["skipped"]), (8, 8))
 
 
 class EncodingTests(unittest.TestCase):

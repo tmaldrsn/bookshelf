@@ -169,6 +169,14 @@ class PagingTests(LibraryCase):
             self.assertEqual({b["id"] for p in pages for b in p}, ids, sort)
 
 
+class TagTests(LibraryCase):
+    def test_a_tag_is_not_a_pattern(self):
+        db.create_book({"title": "A", "tags": "sci_fi, 100%"})
+        db.create_book({"title": "B", "tags": "sci-fi, 1000"})
+        for tag in ("sci_fi", "100%", "100% "):
+            self.assertEqual([b["title"] for b in db.list_books(tag=tag)], ["A"], tag)
+
+
 class NotesTests(LibraryCase):
     def setUp(self):
         super().setUp()

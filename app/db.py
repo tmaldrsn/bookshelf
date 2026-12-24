@@ -279,8 +279,8 @@ def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "
         where.append("location = ?")
         args.append(location)
     if tag:
-        where.append("(',' || tags || ',') LIKE ?")
-        args.append(f"%,{tag.lower()},%")
+        where.append("instr(',' || tags || ',', ?) > 0")
+        args.append(f",{tag.strip().lower()},")
     sql = "SELECT * FROM books"
     if where:
         sql += " WHERE " + " AND ".join(where)

@@ -619,6 +619,8 @@ async function renderEdit(m) {
   wireForm(async (data, changed) => {
     // Only what was changed here, so an edit made meanwhile on another phone isn't undone.
     const json = Object.fromEntries(changed.map((k) => [k, data[k]]));
+    // The two ISBNs follow each other. Emptying just the ISBN-10 must not empty the other one as well.
+    if (json.isbn10 === '' && !('isbn13' in json)) json.isbn13 = data.isbn13;
     if (changed.length) await api(`/api/books/${b.id}`, { method: 'PUT', json });
     toast('Saved');
     if (here === visit) location.replace(`#/book/${b.id}`);

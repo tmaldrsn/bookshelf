@@ -74,6 +74,15 @@ def decode(data: bytes) -> str:
         return data.decode("cp1252", errors="replace")
 
 
+def encoding_note(data: bytes) -> str:
+    """A warning if the file's letters had to be guessed, else ''."""
+    try:
+        data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8")
+        return ""
+    except UnicodeDecodeError:
+        return "The file isn't UTF-8, so its accents were read as Western European. If they look wrong, save it as \"CSV UTF-8\""
+
+
 def _check_quotes(text: str, delimiter: str) -> None:
     """A quote that is never closed turns all the books after it into one long title."""
     end = "end-of-file"
@@ -120,10 +129,11 @@ def unused_columns(text: str, is_json: bool) -> list[str]:
                               if isinstance(name, str) and value not in (None, "", []) and _column(name) not in known))
 
 
-def load_rows(path: Path) -> tuple[list[dict], list[str]]:
-    """The rows of a file, and the names of the columns that aren't used."""
-    text, is_json = decode(path.read_bytes()), path.suffix.lower() == ".json"
-    return parse_rows(text, is_json), unused_columns(text, is_json)
+def load_rows(path: Path) -> tuple[list[dict], list[str], str]:
+    """The rows of a file, the names of the columns that aren't used, and a note about its encoding."""
+    data = path.read_bytes()
+    text, is_json = decode(data), path.suffix.lower() == ".json"
+    return parse_rows(text, is_json), unused_columns(text, is_json), encoding_note(data)
 
 
 def _read_date(text: str) -> str:
@@ -153,10 +163,10 @@ def normalize_row(raw: dict) -> dict:
         k = _column(key)
         if value is None or value == "":
             continue
-        if k == "authors" and isinstance(value, list):
-            value = ", ".join(value)
-        if k == "tags" and isinstance(value, str):
-            value = [t for t in re.split(r"[;,]", value) if t.strip()]
+        if k in TEXT_FIELDS and isinstance(value, list):
+            value = ", ".join(str(v.get("name", v) if isinstance(v, dict) else v) for v in value if v not in (None, ""))
+        if k == "tags":
+            value = [str(t) for t in (value if isinstance(value, list) else re.split(r"[;,]", str(value))) if str(t).strip()]
         if k in ("page_count", "copies"):
             try:
                 value = int(float(value))
@@ -170,7 +180,7 @@ def normalize_row(raw: dict) -> dict:
                 unread_date = str(value).strip()
                 continue
             value = date
-        elif k in TEXT_FIELDS and not isinstance(value, (str, list, dict)):
+        elif k in TEXT_FIELDS and not isinstance(value, str):
             value = str(value)
         row[k] = value
     out = {k: v for k, v in row.items() if k in db.FIELDS}
@@ -348,11 +358,13 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to cp1252
     db.init()
     try:
-        rows, unused = load_rows(args.file)
+        rows, unused, note = load_rows(args.file)
     except (OSError, ValueError) as e:
         print(f"Could not read {args.file}: {e}", file=sys.stderr)
         return 1
     print(f"Read {len(rows)} rows from {args.file}" + (" (dry run)" if args.dry_run else ""))
+    if note:
+        print(f"  ! {note}")
     if unused:
         print(f"  ! columns that are not used: {', '.join(unused)}")
     try:

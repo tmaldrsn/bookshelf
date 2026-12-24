@@ -272,6 +272,8 @@ async def import_books(file: UploadFile = File(...), dry_run: bool = Form(True),
         stats = await importer.import_rows(rows, enrich=enrich, dry_run=dry_run, owner=owner.strip())
     except lookup.Unavailable as e:
         raise HTTPException(503, f"{e}. Import the same file again later to continue.") from e
+    if note := importer.encoding_note(data):
+        stats["warnings"].insert(0, note)
     return {"rows": len(rows), "dry_run": dry_run, "unused_columns": unused, **stats}
 
 

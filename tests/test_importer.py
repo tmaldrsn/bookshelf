@@ -66,6 +66,20 @@ class ColumnTests(LibraryCase):
         self.assertEqual(db.count_missing_isbn(), 1)
 
 
+class OddValueTests(LibraryCase):
+    def test_json_with_unexpected_kinds_of_values(self):
+        rows = importer.parse_rows('[{"title": ["A", 1], "authors": [{"name": "X"}, "Y", null], "tags": [2020, "b"],'
+                                   ' "notes": {"a": 1}, "copies": [2]}]', True)
+        self.assertEqual(run(rows)["added"], 1)
+        book = db.list_books()[0]
+        self.assertEqual((book["title"], book["authors"], book["tags"]), ("A, 1", "X, Y", ["2020", "b"]))
+
+    def test_a_file_in_an_unknown_encoding_is_mentioned(self):
+        self.assertEqual(importer.encoding_note("title\nZoë\n".encode()), "")
+        self.assertEqual(importer.encoding_note("title\nZoë\n".encode("utf-16")), "")
+        self.assertIn("accents", importer.encoding_note("title\nŻółw\n".encode("cp1250")))
+
+
 class TwiceTests(LibraryCase):
     def test_two_imports_of_the_same_file_at_once(self):
         async def slow_cover(url):

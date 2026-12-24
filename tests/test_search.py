@@ -73,6 +73,15 @@ class NumberTests(LibraryCase):
         self.assertEqual(self.titles("bleach 10"), ["Bleach, Vol. 10"])
 
 
+class PagingTests(LibraryCase):
+    def test_pages_add_up_to_every_book_once(self):
+        ids = {db.create_book({"title": "Same", "authors": "Same"})["id"] for _ in range(7)}
+        for sort in db.SORTS:
+            pages = [db.list_books(sort=sort, limit=3, offset=o) for o in (0, 3, 6)]
+            self.assertEqual([len(p) for p in pages], [3, 3, 1])
+            self.assertEqual({b["id"] for p in pages for b in p}, ids, sort)
+
+
 class NotesTests(LibraryCase):
     def setUp(self):
         super().setUp()

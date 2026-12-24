@@ -186,11 +186,11 @@ function renderSearch() {
     clear.classList.toggle('hidden', !q);
     if (!q) return showHome(results);
     try {
-      const books = await api(`/api/search?q=${encodeURIComponent(q)}`);
+      const books = await api(`/api/search?q=${encodeURIComponent(q)}&limit=100`);
       const noted = books.length ? [] : await api(`/api/search?notes=true&q=${encodeURIComponent(q)}`);
       if (input.value.trim() !== q) return; // a newer search is in flight
       results.innerHTML = books.length
-        ? `<div class="verdict own"><span class="mark">✓</span><div>You own ${books.length === 1 ? 'this' : `${books.length} matches`}
+        ? `<div class="verdict own"><span class="mark">✓</span><div>You own ${books.length === 1 ? 'this' : `${books.length}${books.length === 100 ? '+' : ''} matches`}
              <div class="sub">${books.length === 1 ? esc(books[0].owner ? `${books[0].owner}'s copy` : 'In your library') : 'Tap one for details'}</div></div></div>
            <div class="list">${books.map(bookItem).join('')}</div>`
         : `<div class="verdict none"><span class="mark">✗</span><div>Not in your library
@@ -255,9 +255,17 @@ async function renderLibrary(_m, params) {
     <div id="grid"></div>
     <p class="small muted" style="margin-top:24px;text-align:center"><a href="/api/export.csv">Export CSV</a> · <label style="cursor:pointer;text-decoration:underline">Import CSV<input type="file" id="importfile" accept=".csv,.json,text/csv,application/json" hidden></label></p>`;
 
+  const PAGE = 500;
+  let loads = 0;
   const load = async () => {
     const qs = new URLSearchParams({ owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read });
-    const books = await api(`/api/books?${qs}`);
+    const mine = ++loads;
+    const books = [];
+    for (let page; !page || page.length === PAGE;) { // the server hands out a page at a time
+      page = await api(`/api/books?${qs}&limit=${PAGE}&offset=${books.length}`);
+      if (mine !== loads || !$('#libcount')) return; // another filter was tapped, or the page was left
+      books.push(...page);
+    }
     $('#libcount').textContent = `${books.length} book${books.length === 1 ? '' : 's'}`;
     $('#grid').innerHTML = books.length
       ? `<div class="grid">${books.map((b) => `<a href="#/book/${b.id}"><div class="coverwrap">${coverHTML(b)}${b.read_at ? '<span class="readmark" title="Read">✓</span>' : ''}</div>

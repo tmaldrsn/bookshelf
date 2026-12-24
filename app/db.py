@@ -252,9 +252,9 @@ def delete_book(book_id: int) -> dict | None:
 
 SORTS = {
     "recent": "created_at DESC, id DESC",
-    "title": "title COLLATE NOCASE",
-    "author": "authors COLLATE NOCASE, title COLLATE NOCASE",
-    "read": "read_at DESC, title COLLATE NOCASE",
+    "title": "title COLLATE NOCASE, id",
+    "author": "authors COLLATE NOCASE, title COLLATE NOCASE, id",
+    "read": "read_at DESC, title COLLATE NOCASE, id",
 }
 
 

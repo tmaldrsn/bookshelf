@@ -72,6 +72,17 @@ def decode(data: bytes) -> str:
         return data.decode("cp1252", errors="replace")
 
 
+def _check_quotes(text: str, delimiter: str) -> None:
+    """A quote that is never closed turns all the books after it into one long title."""
+    end = "end-of-file"
+    last = None
+    for last in csv.reader(io.StringIO(f"{text.rstrip()}\n{end}", newline=""), delimiter=delimiter):
+        pass
+    if last != [end]:
+        start = next((cell for cell in last or [] if end in cell), "").strip().splitlines()[0][:40]
+        raise ValueError(f'a quote (") is opened but never closed, before “{start}”')
+
+
 def parse_rows(text: str, is_json: bool) -> list[dict]:
     if is_json:
         data = json.loads(text.lstrip("\ufeff"))
@@ -83,6 +94,7 @@ def parse_rows(text: str, is_json: bool) -> list[dict]:
         header = text.partition("\n")[0]
         delimiter = max(",;\t", key=header.count)  # Excel uses ; in much of Europe
         try:
+            _check_quotes(text, delimiter)
             rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter))
         except csv.Error as e:
             raise ValueError(str(e)) from e

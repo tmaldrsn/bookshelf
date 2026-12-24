@@ -53,6 +53,16 @@ class TwiceTests(LibraryCase):
         self.assertEqual((first["added"] + second["added"], first["skipped"] + second["skipped"]), (8, 8))
 
 
+class BrokenFileTests(unittest.TestCase):
+    def test_a_quote_that_is_never_closed(self):
+        with self.assertRaisesRegex(ValueError, 'quote'):
+            importer.parse_rows('title,authors\nGood,A\n"Never closed,B\nLost,C\n', False)
+
+    def test_quotes_that_are_fine(self):
+        rows = importer.parse_rows('title,notes\n"A ""great"" one","two\nlines"\nThe "other",x\n"So" so,y\n', False)
+        self.assertEqual([r["title"] for r in rows], ['A "great" one', 'The "other"', "So so"])
+
+
 class EncodingTests(unittest.TestCase):
     def test_accents_survive_every_way_excel_saves(self):
         text = "title,authors\nCafé Müller,José\n"

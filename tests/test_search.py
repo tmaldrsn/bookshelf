@@ -169,6 +169,19 @@ class PagingTests(LibraryCase):
             self.assertEqual({b["id"] for p in pages for b in p}, ids, sort)
 
 
+class NumberingTests(LibraryCase):
+    def test_a_deleted_books_number_is_not_given_to_another(self):
+        # A page still open on another phone would act on the wrong book.
+        first = db.create_book({"title": "Wrong edition"})["id"]
+        db.delete_book(first)
+        second = db.create_book({"title": "Right edition"})["id"]
+        self.assertNotEqual(first, second)
+        third = db.create_book({"title": "Next"})["id"]
+        db.delete_book(second)
+        db.delete_book(third)
+        self.assertNotIn(db.create_book({"title": "Last"})["id"], (first, second, third))
+
+
 class TagTests(LibraryCase):
     def test_a_tag_is_not_a_pattern(self):
         db.create_book({"title": "A", "tags": "sci_fi, 100%"})

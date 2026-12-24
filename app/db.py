@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS books (
 CREATE INDEX IF NOT EXISTS idx_books_isbn13 ON books(isbn13);
 CREATE INDEX IF NOT EXISTS idx_books_isbn10 ON books(isbn10);
 
+-- Numbers of deleted books. SQLite would give the highest one out again, and a page still open on another phone would
+-- then change or delete the wrong book.
+CREATE TABLE IF NOT EXISTS deleted_ids (id INTEGER PRIMARY KEY);
+
 -- Standalone FTS index keyed by book id; kept in sync from Python.
 CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(
     title, subtitle, authors, series, isbn, tags, publisher, edition, notes,
@@ -218,7 +222,9 @@ def create_book(data: dict) -> dict:
     cols = ", ".join(fields)
     marks = ", ".join("?" for _ in fields)
     with connect() as conn:
-        cur = conn.execute(f"INSERT INTO books ({cols}) VALUES ({marks})", list(fields.values()))
+        cur = conn.execute(
+            f"INSERT INTO books (id, {cols}) VALUES ((SELECT COALESCE(MAX(id), 0) + 1 FROM"
+            f" (SELECT id FROM books UNION ALL SELECT id FROM deleted_ids)), {marks})", list(fields.values()))
         book_id = cur.lastrowid
         _sync_fts(conn, book_id)
         return row_to_dict(conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone())
@@ -251,6 +257,7 @@ def delete_book(book_id: int) -> dict | None:
             return None
         conn.execute("DELETE FROM books WHERE id = ?", (book_id,))
         conn.execute("DELETE FROM books_fts WHERE rowid = ?", (book_id,))
+        conn.execute("INSERT OR IGNORE INTO deleted_ids (id) VALUES (?)", (book_id,))
         return row_to_dict(row)
 
 

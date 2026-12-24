@@ -413,7 +413,7 @@ async function renderBook(m) {
     try {
       await api(`/api/books/${b.id}`, { method: 'DELETE' });
       toast('Deleted');
-      if (here === visit) location.hash = '#/library';
+      if (here === visit) location.replace('#/library');
     } catch (e) { toast(e.message, true); }
   };
 }
@@ -585,7 +585,7 @@ async function renderAdd(_m, params) {
     if (same.length && !confirm(`You already have “${same[0].title}”${same[0].owner ? ` (${same[0].owner})` : ''}. Add it anyway?`)) return;
     const book = await api('/api/books', { json: data });
     toast('Book added');
-    if (here === visit) location.hash = `#/book/${book.id}`;
+    if (here === visit) location.replace(`#/book/${book.id}`);
   });
 }
 
@@ -604,7 +604,7 @@ async function renderEdit(m) {
     const json = Object.fromEntries(changed.map((k) => [k, data[k]]));
     if (changed.length) await api(`/api/books/${b.id}`, { method: 'PUT', json });
     toast('Saved');
-    if (here === visit) location.hash = `#/book/${b.id}`;
+    if (here === visit) location.replace(`#/book/${b.id}`);
   });
   $('#coverPhoto').onclick = () => filePicker(async (file) => {
     const fd = new FormData();
@@ -925,7 +925,7 @@ function showScanResult(result, data, resume, target) {
       toast(updated.details_found ? `Updated “${updated.title}”`
         : `Saved the ISBN of “${updated.title}”. Its details weren't found online`);
       if (here !== visit) return;
-      if (target) location.hash = `#/book/${updated.id}`;   // came from a record: go back to it
+      if (target) location.replace(`#/book/${updated.id}`); // came from a record: go back to it
       else resume();                                         // batch mode: keep scanning
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = label; }
   };

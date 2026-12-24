@@ -35,7 +35,23 @@ def default_dest() -> Path:
     return Path(os.environ.get("BOOKSHELF_BACKUP_DIR") or db.DATA_DIR / "backups")
 
 
+def count_books(path: Path) -> int | None:
+    """Number of books in a library file, or None if it isn't one."""
+    if not path.is_file():
+        return None
+    conn = sqlite3.connect(path, timeout=30)
+    try:
+        return conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+    except sqlite3.DatabaseError:
+        return None
+    finally:
+        conn.close()
+
+
 def create_backup(dest: Path, keep: int) -> Path:
+    if count_books(db.DB_PATH) is None:
+        # An empty backup would look fine and push out a good one.
+        sys.exit(f"No library at {db.DB_PATH}, so nothing was backed up. Check BOOKSHELF_DATA_DIR in .env.")
     dest.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = dest / f"{PREFIX}{stamp}.zip"
@@ -109,7 +125,7 @@ def main() -> None:
         restore(args.restore)
         return
     out = create_backup(args.dest or default_dest(), args.keep)
-    print(f"Backup written: {out} ({out.stat().st_size / 1024:.0f} KB)")
+    print(f"Backup written: {out} (books: {count_books(db.DB_PATH)}, {out.stat().st_size / 1024:.0f} KB)")
 
 
 if __name__ == "__main__":

@@ -34,10 +34,17 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM books").fetchone()[0], 2)
         conn.close()
 
+    def test_backup_of_nothing_is_an_error(self):
+        done = self.run_app("app.backup")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(str(self.library), done.stderr)
+        self.assertEqual(list(self.root.rglob("*.zip")), [])
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_backup_says_how_many_books_are_in_it(self):
+        self.run_app("app.importer", "books.csv")
+        done = self.run_app("app.backup")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("books: 2", done.stdout)
 
 
 if __name__ == "__main__":

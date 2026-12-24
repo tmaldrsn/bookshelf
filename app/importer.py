@@ -37,6 +37,8 @@ ALIASES = {
     "author": "authors", "isbn": "isbn13", "year": "published_year", "pages": "page_count",
     "isbn-13": "isbn13", "isbn_13": "isbn13", "book_#": "series_number", "shelf": "location",
     "edition_details": "edition", "tag": "tags", "genre": "tags", "publisher_name": "publisher", "edition_notes": "edition",
+    "number_of_pages": "page_count", "year_published": "published_year", "binding": "format", "date_read": "read_at",
+    "date_added": "created_at",
 }
 TEXT_FIELDS = [f for f in db.FIELDS if f not in ("page_count", "tags", "copies", "cover_file")]
 
@@ -83,7 +85,8 @@ def _check_quotes(text: str, delimiter: str) -> None:
         raise ValueError(f'a quote (") is opened but never closed, before “{start}”')
 
 
-def parse_rows(text: str, is_json: bool) -> list[dict]:
+def _read_table(text: str, is_json: bool) -> list[dict]:
+    """The rows as they are in the file."""
     if is_json:
         data = json.loads(text.lstrip("\ufeff"))
         if isinstance(data, dict):
@@ -98,11 +101,29 @@ def parse_rows(text: str, is_json: bool) -> list[dict]:
             rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter))
         except csv.Error as e:
             raise ValueError(str(e)) from e
-    return [normalize_row(r) for r in rows if isinstance(r, dict)]
+    return [r for r in rows if isinstance(r, dict)]
 
 
-def load_rows(path: Path) -> list[dict]:
-    return parse_rows(decode(path.read_bytes()), path.suffix.lower() == ".json")
+def parse_rows(text: str, is_json: bool) -> list[dict]:
+    return [normalize_row(r) for r in _read_table(text, is_json)]
+
+
+def _column(name: str) -> str:
+    key = name.strip().lower().replace(" ", "_")
+    return ALIASES.get(key, key)
+
+
+def unused_columns(text: str, is_json: bool) -> list[str]:
+    """Columns with something in them that the import has no place for."""
+    known = {*db.FIELDS, "id", "created_at", "confidence", "read_confidence"}
+    return list(dict.fromkeys(name for row in _read_table(text, is_json) for name, value in row.items()
+                              if isinstance(name, str) and value not in (None, "", []) and _column(name) not in known))
+
+
+def load_rows(path: Path) -> tuple[list[dict], list[str]]:
+    """The rows of a file, and the names of the columns that aren't used."""
+    text, is_json = decode(path.read_bytes()), path.suffix.lower() == ".json"
+    return parse_rows(text, is_json), unused_columns(text, is_json)
 
 
 def _read_date(text: str) -> str:
@@ -129,7 +150,7 @@ def normalize_row(raw: dict) -> dict:
     for key, value in raw.items():
         if not isinstance(key, str):
             continue  # cells beyond the last header
-        k = ALIASES.get(key.strip().lower().replace(" ", "_"), key.strip().lower().replace(" ", "_"))
+        k = _column(key)
         if value is None or value == "":
             continue
         if k == "authors" and isinstance(value, list):
@@ -155,7 +176,8 @@ def normalize_row(raw: dict) -> dict:
     out = {k: v for k, v in row.items() if k in db.FIELDS}
     if added := _read_date(str(row.get("created_at", ""))):
         time = re.search(r"\d\d:\d\d:\d\d", str(row["created_at"]))
-        out["created_at"] = f"{added} {time[0] if time else '00:00:00'}"
+        # Noon, so that it's the same day in every time zone.
+        out["created_at"] = f"{added} {time[0] if time else '12:00:00'}"
     if unread_date:
         out["notes"] = f"{out.get('notes', '')}\nRead: {unread_date}".strip()
     conf = str(raw.get("confidence", "") or raw.get("read_confidence", "")).strip().lower()
@@ -167,6 +189,9 @@ def normalize_row(raw: dict) -> dict:
 def _drop_damaged_isbns(row: dict) -> str:
     """Blank ISBNs that can't be real (Excel turns them into 9.78014E+12), else unrelated books look the same.
     Returns a warning, or ''."""
+    for k in ("isbn13", "isbn10"):
+        if not db.clean_isbn(str(row.get(k, ""))):
+            row.pop(k, None)  # Goodreads writes ="" for none
     bad = [str(row[k]) for k in ("isbn13", "isbn10") if row.get(k) and not db.valid_isbn(db.clean_isbn(str(row[k])))]
     if not bad:
         return ""
@@ -323,11 +348,13 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to cp1252
     db.init()
     try:
-        rows = load_rows(args.file)
+        rows, unused = load_rows(args.file)
     except (OSError, ValueError) as e:
         print(f"Could not read {args.file}: {e}", file=sys.stderr)
         return 1
     print(f"Read {len(rows)} rows from {args.file}" + (" (dry run)" if args.dry_run else ""))
+    if unused:
+        print(f"  ! columns that are not used: {', '.join(unused)}")
     try:
         stats = asyncio.run(import_rows(rows, enrich=args.enrich or args.full, dry_run=args.dry_run,
                                         owner=args.owner, location=args.location, full=args.full))

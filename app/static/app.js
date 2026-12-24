@@ -335,7 +335,7 @@ async function renderLibrary(_m, params) {
       toast('Checking file…');
       const p = await post(true);
       if (!p.added) { toast(`Nothing new: ${p.skipped} already in your library`); return; }
-      if (!confirm(`Add ${p.added} book${p.added === 1 ? '' : 's'} from ${file.name}?${list('Already in your library, will be skipped:', p.skipped_titles)}${list('Please check:', p.warnings)}`)) return;
+      if (!confirm(`Add ${p.added} book${p.added === 1 ? '' : 's'} from ${file.name}?${list('Already in your library, will be skipped:', p.skipped_titles)}${list('Please check:', p.warnings)}${list('Not taken over from the file:', p.unused_columns.length ? [p.unused_columns.join(', ')] : [])}`)) return;
       toast('Importing…');
       const r = await post(false);
       toast(`Added ${r.added}, skipped ${r.skipped}`);
@@ -662,7 +662,7 @@ async function startScanner(video, onCode) {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error(window.isSecureContext
       ? 'This browser cannot access the camera.'
-      : 'The camera needs a secure (https) connection. Open the app through your https address, or type the ISBN below.');
+      : 'The camera needs a secure (https) connection. Open the app through your https address, or type the ISBN above.');
   }
   let done = false;
   const accept = (text) => {

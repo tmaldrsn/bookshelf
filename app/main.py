@@ -260,8 +260,8 @@ async def import_books(file: UploadFile = File(...), dry_run: bool = Form(True),
     if len(data) > MAX_UPLOAD:
         raise HTTPException(413, "File too large (25 MB max)")
     try:
-        rows = importer.parse_rows(importer.decode(data),
-                                   (file.filename or "").lower().endswith(".json"))
+        text, is_json = importer.decode(data), (file.filename or "").lower().endswith(".json")
+        rows, unused = importer.parse_rows(text, is_json), importer.unused_columns(text, is_json)
     except ValueError as e:
         raise HTTPException(400, f"Could not read file: {e}") from e
     if not rows:
@@ -272,7 +272,7 @@ async def import_books(file: UploadFile = File(...), dry_run: bool = Form(True),
         stats = await importer.import_rows(rows, enrich=enrich, dry_run=dry_run, owner=owner.strip())
     except lookup.Unavailable as e:
         raise HTTPException(503, f"{e}. Import the same file again later to continue.") from e
-    return {"rows": len(rows), "dry_run": dry_run, **stats}
+    return {"rows": len(rows), "dry_run": dry_run, "unused_columns": unused, **stats}
 
 
 # ---------- export ----------

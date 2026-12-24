@@ -47,6 +47,25 @@ class OutputTests(LibraryCase):
             self.assertEqual((stats["added"], stats["skipped"]), (2, 1))
 
 
+class ColumnTests(LibraryCase):
+    GOODREADS = 'Title,Author,ISBN,My Rating,Date Read,Exclusive Shelf\nRayuela,Cortázar,"=""""",5,,to-read\n'
+
+    def test_unknown_columns_are_named(self):
+        self.assertEqual(importer.unused_columns(self.GOODREADS, False), ["My Rating", "Exclusive Shelf"])
+        self.assertEqual(importer.unused_columns('[{"title": "A", "colour": "red"}, {"title": "B", "shop": 1}]', True),
+                         ["colour", "shop"])
+        self.assertEqual(importer.unused_columns("id,title,created_at,confidence\n1,A,2024-01-01,high\n", False), [])
+
+    def test_a_day_without_a_time_stays_that_day_everywhere(self):
+        row = importer.parse_rows("title,date added\nA,2022/11/02\n", False)[0]
+        self.assertEqual(row["created_at"], "2022-11-02 12:00:00")
+
+    def test_an_empty_isbn_is_not_a_wrong_one(self):
+        stats = run(importer.parse_rows(self.GOODREADS, False))
+        self.assertEqual((stats["added"], stats["warnings"]), (1, []))
+        self.assertEqual(db.count_missing_isbn(), 1)
+
+
 class TwiceTests(LibraryCase):
     def test_two_imports_of_the_same_file_at_once(self):
         async def slow_cover(url):

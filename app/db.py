@@ -317,9 +317,13 @@ def _numbers(text: str) -> set[str]:
     return out
 
 
-def _fts_token(t: str) -> str:
-    # Words match by prefix while you type, but volume 1 isn't volume 10.
-    return f'"{t}"' if t.isdigit() and len(t) <= 2 else f'"{t}"*'
+ROMAN = set("i ii iii iv v vi vii viii ix x xi xii".split())
+
+
+def _fts_query(tokens: list[str]) -> str:
+    # Words match by prefix while you type, but volume 1 isn't volume 10 and World War I isn't World War II.
+    return " ".join(f'"{t}"' if t.isdigit() and len(t) <= 2 or t in ROMAN and len(tokens) > 1 else f'"{t}"*'
+                    for t in tokens)
 
 
 def search(q: str, limit: int = 25) -> list[dict]:
@@ -342,7 +346,7 @@ def search(q: str, limit: int = 25) -> list[dict]:
 
         tokens = re.findall(r"\w+", q.lower())
         if tokens:
-            match = f"{{{OWNED_COLUMNS}}} : ({' '.join(_fts_token(t) for t in tokens)})"
+            match = f"{{{OWNED_COLUMNS}}} : ({_fts_query(tokens)})"
             rows = conn.execute(
                 f"SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
                 f" WHERE books_fts MATCH ? ORDER BY bm25(books_fts, {FTS_WEIGHTS}) LIMIT ?",
@@ -364,36 +368,75 @@ def search_notes(q: str, limit: int = 25) -> list[dict]:
         rows = conn.execute(
             "SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
             " WHERE books_fts MATCH ? ORDER BY bm25(books_fts) LIMIT ?",
-            (f"notes : ({' '.join(_fts_token(t) for t in tokens)})", limit),
+            (f"notes : ({_fts_query(tokens)})", limit),
         ).fetchall()
         return [row_to_dict(r) for r in rows]
 
 
+# Small words people leave out, add or mix up.
+FILLERS = set("the a an of and in on at to for from with by teh hte".split())
+
+
+def _word_score(typed: str, word: str, alone: bool) -> float:
+    """1 for the same word, a bit less for its beginning or a typo, 0 for another word."""
+    if typed == word:
+        return 1.0
+    if min(len(typed), len(word)) < 3:
+        return 0.0
+    if word.startswith(typed):
+        return 0.95
+    same_start = typed[0] == word[0]
+    if same_start and sorted(typed) == sorted(word):
+        return 0.9
+    if len(typed) < 4 or not same_start and min(len(typed), len(word)) < 5:
+        return 0.0  # short words are too much alike: god, good; one, gone
+    score = difflib.SequenceMatcher(None, typed, word).ratio()
+    # One wrong letter in a word of four is 0.75. That also turns "last" into "lost", so only when it's all there is.
+    return score if score > 0.8 or alone and same_start and score >= 0.75 else 0.0
+
+
 def _fuzzy(conn: sqlite3.Connection, q: str, limit: int) -> list[sqlite3.Row]:
-    q = q.lower()
-    wanted = _numbers(q)
-    scored = []
+    """For typos: every word typed has to look like a word of the book. Another word or number is another book."""
+    numbers = _numbers(q)
+    typed = re.sub(r"\b(?:volume|vol|book|bk|number|no|part)\b[.\s#]*(?=(\w+))",
+                   lambda m: "" if _numbers(m[1]) else m[0], _fold(q))
+    typed = [w for w in re.findall(r"\w+", typed) if w not in FILLERS and not _numbers(w)]
+    if not typed:
+        return []
+    scores: dict[tuple[str, str], float] = {}
+
+    def best(word: str, words: set[str]) -> float:
+        for w in words:
+            if (word, w) not in scores:
+                scores[word, w] = _word_score(word, w, len(typed) == 1)
+        return max((scores[word, w] for w in words), default=0.0)
+
+    def match(i: int, single: set[str], joined: set[str]) -> float:
+        """Total for the words from i on, 0 if one of them isn't in the book."""
+        if i == len(typed):
+            return 0.01
+        score = best(typed[i], joined)
+        rest = match(i + 1, single, joined) if score else 0.0
+        if rest:
+            return score + rest
+        # One word of the book typed as two: "earth sea".
+        if i + 1 < len(typed) and (score := best(typed[i] + typed[i + 1], single)) >= 0.95 and (
+                rest := match(i + 2, single, joined)):
+            return 2 * score + rest
+        return 0.0
+
+    found = []
     for row in conn.execute("SELECT * FROM books"):
-        # Letters may be mistyped, but another number is another book.
-        if wanted and not wanted <= _numbers(
-                " ".join((row["title"], row["subtitle"], row["authors"], row["series"], row["series_number"]))):
+        text = " ".join((row["title"], row["subtitle"], row["authors"], row["series"]))
+        if not numbers <= _numbers(f"{text} {row['series_number']}"):
             continue
-        best = 0.0
-        for text in (row["title"], f"{row['title']} {row['subtitle']}", row["authors"], row["series"]):
-            text = (text or "").lower()
-            if not text:
-                continue
-            best = max(best, difflib.SequenceMatcher(None, q, text).ratio())
-            # Compare against same-length windows of words so short queries can match long titles.
-            words = text.split()
-            n = max(1, len(q.split()))
-            for i in range(max(1, len(words) - n + 1)):
-                chunk = " ".join(words[i:i + n])
-                best = max(best, difflib.SequenceMatcher(None, q, chunk).ratio())
-        if best >= 0.72:
-            scored.append((best, row))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    return [r for _, r in scored[:limit]]
+        parts = re.findall(r"\w+", _fold(text))
+        # Several words of the book typed as one: "leguin", "goodomens".
+        joined = {"".join(parts[i:i + n]) for n in (1, 2, 3) for i in range(len(parts) - n + 1)}
+        if total := match(0, set(parts), joined):
+            found.append((total, row))
+    found.sort(key=lambda x: x[0], reverse=True)
+    return [r for _, r in found[:limit]]
 
 
 # How sure it is that two titles mean the same book.

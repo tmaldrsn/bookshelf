@@ -71,7 +71,7 @@ class NumberTests(LibraryCase):
             self.assertEqual(self.titles(q), [], q)
 
     def test_a_volume_owned(self):
-        for q in ("saga volume 2", "saga 2", "saga volume two", "saga ii", "sga volume 2"):
+        for q in ("saga volume 2", "saga 2", "saga volume two", "saga ii", "sagga volume 2"):
             self.assertEqual(self.titles(q), ["Saga, Volume 2"], q)
         self.assertEqual(self.titles("mistborn 1"), ["The Final Empire"])
         self.assertEqual(self.titles("1984"), ["1984"])
@@ -81,6 +81,83 @@ class NumberTests(LibraryCase):
         db.create_book({"title": "Bleach, Vol. 10", "authors": "Tite Kubo", "series": "Bleach", "series_number": "10"})
         self.assertEqual(self.titles("bleach vol 1"), [])
         self.assertEqual(self.titles("bleach 10"), ["Bleach, Vol. 10"])
+
+
+class LookalikeTests(LibraryCase):
+    """A typo is a mistyped word. Another word is another book."""
+
+    LIBRARY = """The Name of the Rose|Umberto Eco
+The Last Battle|C.S. Lewis
+Gone with the Wind|Margaret Mitchell
+The Secret Garden|Frances Hodgson Burnett
+American Psycho|Bret Easton Ellis
+The Night Manager|John le Carré
+A Storm of Swords|George R.R. Martin
+The River|Peter Heller
+Ordinary People|Diana Evans
+The Testament|John Grisham
+The Lost Kingdom|Matthew Kirby
+The Tower|Simon Clark
+The Fifth Elephant|Terry Pratchett
+The Left Hand of Darkness|Ursula K. Le Guin
+A Wizard of Earthsea|Ursula K. Le Guin
+Twilight|Stephenie Meyer
+The Girl on the Train|Paula Hawkins
+The Handmaid's Tale|Margaret Atwood
+Good Omens|Neil Gaiman, Terry Pratchett
+The Hobbit|J.R.R. Tolkien
+Dune|Frank Herbert
+Spider-Man: Blue|Jeph Loeb
+World War II|John Keegan"""
+
+    def setUp(self):
+        super().setUp()
+        for line in self.LIBRARY.splitlines():
+            title, authors = line.split("|")
+            db.create_book({"title": title, "authors": authors})
+
+    def test_another_book_with_a_similar_title(self):
+        for q in """the name of the wind|the last wish|gone girl|the secret history|american gods|the night circus
+a storm of spears|the giver|normal people|the last kingdom|the power|the fifth season|the shadow of the wind
+the right hand of darkness|a wizard of oz|the twilight zone|the girl with the dragon tattoo|the winter's tale
+the last battleground|the secret keeper|the light of darkness|the girl on the bridge|the tale of two cities
+the name of the game|the last train|the river king|ordinary men|the fifth child|dune messiah|good omens 2
+world war i|the god|by the""".replace("\n", "|").split("|"):
+            self.assertEqual(self.titles(q), [], q)
+
+    def test_an_owned_book_with_a_typo(self):
+        for q, title in (line.split("|") for line in """teh name of the rose|The Name of the Rose
+the naem of the rose|The Name of the Rose
+umberto ecco|The Name of the Rose
+gone with teh wind|Gone with the Wind
+gone with the wind mitchel|Gone with the Wind
+secret gardn|The Secret Garden
+the secret garden by burnet|The Secret Garden
+american phsyco|American Psycho
+night manager le carre|The Night Manager
+john lecarre|The Night Manager
+storm of sword|A Storm of Swords
+the testment grisham|The Testament
+left hand of darknes|The Left Hand of Darkness
+leguin earthsea|A Wizard of Earthsea
+wizard of earth sea|A Wizard of Earthsea
+twilight by stephanie meyer|Twilight
+girl on the train hawkins|The Girl on the Train
+handmaids tale|The Handmaid's Tale
+the handmaid's tale by margaret atwood|The Handmaid's Tale
+handmades tale|The Handmaid's Tale
+ordinary peple|Ordinary People
+good omens by terry pratchett|Good Omens
+goodomens|Good Omens
+hobit|The Hobbit
+hobit tolkien|The Hobbit
+hobbit tolkein|The Hobbit
+duna|Dune
+dune by frank herbert|Dune
+spiderman blue|Spider-Man: Blue
+spider man blue|Spider-Man: Blue
+world war 2|World War II""".splitlines()):
+            self.assertEqual(self.titles(q), [title], q)
 
 
 class PagingTests(LibraryCase):

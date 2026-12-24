@@ -44,6 +44,16 @@ class EditionTests(LibraryCase):
                         "isbn13": "9781402523809", "isbn10": "057501864X"})
         self.assertEqual(importer._dupes({"title": "Dune", "isbn13": "9780575018648"}), [])
 
+    def test_changing_one_isbn_brings_the_other_along(self):
+        # The edit form sends only the fields that were changed.
+        b = db.create_book({"title": "Emma", "isbn13": "9780141439587"})
+        b = db.update_book(b["id"], {"isbn13": "9780553380163"})
+        self.assertEqual(b["isbn10"], "0553380168")
+        b = db.update_book(b["id"], {"isbn10": "0141439580"})
+        self.assertEqual(b["isbn13"], "9780141439587")
+        b = db.update_book(b["id"], {"notes": "lent"})
+        self.assertEqual(b["isbn13"], "9780141439587")
+
 
 class NumberTests(LibraryCase):
     """The volume number is the point of the question in a shop, not a typo."""

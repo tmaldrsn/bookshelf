@@ -482,9 +482,12 @@ function wireForm(onSubmit) {
     data.page_count = data.page_count ? parseInt(data.page_count, 10) : null;
     data.copies = parseInt(data.copies, 10) || 1;
     if (data.owner) store('lastOwner', data.owner);
+    // Names of the fields that differ from what the form opened with.
+    const now = Object.fromEntries(new FormData(form));
+    const changed = Object.keys(now).filter((k) => now[k] !== initial[k]);
     const btn = form.querySelector('[type=submit]');
     btn.disabled = true;
-    try { await onSubmit(data); } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
+    try { await onSubmit(data, changed); } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
   };
 }
 
@@ -574,8 +577,10 @@ async function renderEdit(m) {
     <div class="topbar"><h1>Edit book</h1>
       <button class="btn" id="coverPhoto" style="flex:none">${ICON_CAMERA} Cover photo</button></div>
     ${bookForm(b)}`;
-  wireForm(async (data) => {
-    await api(`/api/books/${b.id}`, { method: 'PUT', json: data });
+  wireForm(async (data, changed) => {
+    // Only what was changed here, so an edit made meanwhile on another phone isn't undone.
+    const json = Object.fromEntries(changed.map((k) => [k, data[k]]));
+    if (changed.length) await api(`/api/books/${b.id}`, { method: 'PUT', json });
     toast('Saved');
     location.hash = `#/book/${b.id}`;
   });

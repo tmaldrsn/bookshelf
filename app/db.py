@@ -508,8 +508,10 @@ def same_title(a: str, b: str) -> int:
     return EDITION if len(small) == len(large) and numbers_a == numbers_b else MAYBE
 
 
-def similar_books(title: str, authors: str = "", series_number: str = "") -> list[tuple[int, dict]]:
-    """Books in the library with this title or one like it, each with how sure that is. The closest first."""
+def similar_books(title: str, authors: str = "", series_number: str = "",
+                  any_author: bool = False) -> list[tuple[int, dict]]:
+    """Books in the library with this title or one like it, each with how sure that is. The closest first.
+    With any_author, the same title by someone else is a MAYBE: online records can name an editor or translator."""
     if not (title or "").strip():
         return []
     names, number = _surnames(authors), _numbers(series_number)
@@ -517,11 +519,15 @@ def similar_books(title: str, authors: str = "", series_number: str = "") -> lis
     with connect() as conn:
         for r in conn.execute("SELECT * FROM books ORDER BY id"):
             theirs = _surnames(r["authors"])
-            if names and theirs and not names & theirs:
+            same_author = not names or not theirs or bool(names & theirs)
+            if not same_author and not any_author:
                 continue
             if number and r["series_number"] and _numbers(r["series_number"]) != number:
                 continue
-            if level := same_title(title, r["title"]):
+            level = same_title(title, r["title"])
+            if not same_author:
+                level = MAYBE if level >= EDITION else OTHER
+            if level:
                 found.append((level, row_to_dict(r)))
     return sorted(found, key=lambda x: -x[0])
 
@@ -548,7 +554,7 @@ def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str) -> dict:
             exact = [row_to_dict(r) for r in conn.execute(f"SELECT * FROM books WHERE {SAME_ISBN}", (i13, i10))]
     seen = {b["id"] for b in exact}
     out = {"exact": exact, "candidates": [], "other_editions": [], "similar": []}
-    for level, b in similar_books(title, authors):
+    for level, b in similar_books(title, authors, any_author=True):
         if b["id"] not in seen:
             kind = "candidates" if not (b["isbn13"] or b["isbn10"]) else "other_editions" if level > MAYBE else "similar"
             out[kind].append(b)

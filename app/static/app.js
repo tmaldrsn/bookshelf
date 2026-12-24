@@ -892,7 +892,7 @@ function showScanResult(result, data, resume, target) {
 
   if (data.similar.length) {
     html += `<div class="warnbox" style="margin-bottom:10px">You have a similar title:
-      ${data.similar.map((o) => `<a href="#/book/${o.id}">${esc(o.title)}</a>`).join(', ')}</div>`;
+      ${data.similar.map((o) => `<a href="#/book/${o.id}">${esc(o.title)}</a>${o.authors ? ` by ${esc(o.authors)}` : ''}`).join('; ')}</div>`;
   }
 
   // Adding a brand-new record is the fallback, tucked away when a match was offered.

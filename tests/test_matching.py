@@ -62,6 +62,16 @@ class LibraryTests(LibraryCase):
         ]:
             self.assertEqual(self.scan(title, authors)["candidates"], [own], title)
         self.assertEqual(self.scan("The Well of Ascension", "Brandon Sanderson")["candidates"], [])
+
+    def test_scan_mentions_the_same_title_by_another_author(self):
+        # Online records can name an editor or a translator.
+        db.create_book({"title": "Emma", "authors": "Jane Austin"})
+        db.create_book({"title": "Pride and Prejudice", "authors": "Jane Austen", "isbn13": "9780141439518"})
+        db.create_book({"title": "Mistborn: The Final Empire", "authors": "Brandon Sanderson"})
+        self.assertEqual(self.scan("Emma", "Fiona Stafford"),
+                         {"candidates": ["Emma"], "other_editions": [], "similar": []})
+        self.assertEqual(self.scan("Pride And Prejudice", "Claire Lamont"),
+                         {"candidates": [], "other_editions": [], "similar": ["Pride and Prejudice"]})
         self.assertEqual(self.scan("The Final Empire", "Somebody Else")["candidates"], [])
 
     def test_only_the_same_book_is_called_another_edition(self):
@@ -92,6 +102,11 @@ class LibraryTests(LibraryCase):
         rows = [{"title": "Naruto", "series_number": str(n)} for n in (1, 2, 3)]
         self.assertEqual(self.import_(*rows)["added"], 3)
         self.assertEqual(self.import_(*rows)["skipped"], 3)
+
+    def test_import_keeps_and_mentions_the_same_title_by_another_author(self):
+        stats = self.import_({"title": "Emma", "authors": "Jane Austen"}, {"title": "Emma", "authors": "Jane Austin"},
+                             {"title": "Emma", "authors": "Jane Austen"})
+        self.assertEqual((stats["added"], stats["skipped"], len(stats["warnings"])), (2, 1, 1))
 
     def test_import_mentions_what_it_is_not_sure_about(self):
         stats = self.import_({"title": "Dune", "authors": "Frank Herbert"},

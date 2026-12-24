@@ -54,9 +54,10 @@ def _dupes(row: dict) -> list[dict]:
 
 def _unsure(row: dict) -> str:
     """A note about a book that is kept, though the library has one that could be the same. '' if there is none."""
-    for _, b in db.similar_books(row["title"], row.get("authors", ""), row.get("series_number", "")):
+    for _, b in db.similar_books(row["title"], row.get("authors", ""), row.get("series_number", ""), any_author=True):
         if not (row.get("isbn13") and b["isbn13"]):  # two ISBNs settle it
-            return f"{row['title']}: kept next to “{b['title']}”, which could be the same book"
+            by = f" by {b['authors']}" if b["authors"] else ""
+            return f"{row['title']}: kept next to “{b['title']}”{by}, which could be the same book"
     return ""
 
 

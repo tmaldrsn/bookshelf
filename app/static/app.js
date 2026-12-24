@@ -294,7 +294,7 @@ async function renderLibrary(_m, params) {
       toast('Checking file…');
       const p = await post(true);
       if (!p.added) { toast(`Nothing new: ${p.skipped} already in your library`); return; }
-      if (!confirm(`Add ${p.added} book${p.added === 1 ? '' : 's'} from ${file.name}? (${p.skipped} already in your library or skipped.)`)) return;
+      if (!confirm(`Add ${p.added} book${p.added === 1 ? '' : 's'} from ${file.name}? (${p.skipped} already in your library or skipped.)${p.warnings.length ? `\n\nCheck these first:\n${p.warnings.slice(0, 5).join('\n')}${p.warnings.length > 5 ? `\n…and ${p.warnings.length - 5} more` : ''}` : ''}`)) return;
       toast('Importing…');
       const r = await post(false);
       toast(`Added ${r.added}, skipped ${r.skipped}`);

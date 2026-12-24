@@ -87,6 +87,18 @@ def normalize_row(raw: dict) -> dict:
     return out
 
 
+def _drop_damaged_isbns(row: dict) -> str:
+    """Blank ISBNs that can't be real (Excel turns them into 9.78014E+12), else unrelated books look the same.
+    Returns a warning, or ''."""
+    bad = [str(row[k]) for k in ("isbn13", "isbn10") if row.get(k) and not db.valid_isbn(db.clean_isbn(str(row[k])))]
+    if not bad:
+        return ""
+    for k in ("isbn13", "isbn10"):
+        if str(row.get(k, "")) in bad:
+            del row[k]
+    return f"{row['title']}: {' / '.join(bad)} is not a valid ISBN, left blank"
+
+
 def _surname(authors: str) -> str:
     words = re.findall(r"\w+", authors.lower())
     return words[-1] if words else ""
@@ -132,7 +144,7 @@ async def _enrich(row: dict, full: bool = False) -> tuple[dict, str, str]:
 
 async def import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
                       owner: str = "", location: str = "", full: bool = False) -> dict:
-    stats = {"added": 0, "skipped": 0, "enriched": 0, "unmatched": 0}
+    stats = {"added": 0, "skipped": 0, "enriched": 0, "unmatched": 0, "warnings": []}
     sem = asyncio.Semaphore(4)
 
     for row in rows:
@@ -144,6 +156,9 @@ async def import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
         row.setdefault("location", location) if location else None
         label = f"{row['title']}" + (f" — {row['authors']}" if row.get("authors") else "")
 
+        if warning := _drop_damaged_isbns(row):
+            print(f"  ! {warning}")
+            stats["warnings"].append(warning)
         dupes = _dupes(row)
         if dupes:
             print(f"  = already have: {label}")

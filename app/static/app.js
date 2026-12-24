@@ -55,9 +55,8 @@ function toast(msg, error = false) {
   toastTimer = setTimeout(() => { t.className = 'toast'; }, error ? 5000 : 2600);
 }
 
-/** Today's date in the user's local timezone, as YYYY-MM-DD. */
-function todayISO() {
-  const d = new Date();
+/** A date in the user's local timezone, as YYYY-MM-DD. Today if none is given. */
+function todayISO(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
@@ -203,7 +202,7 @@ function renderSearch() {
       if (input.value.trim() !== q) return; // a newer search is in flight
       results.innerHTML = books.length
         ? `<div class="verdict own"><span class="mark">✓</span><div>You own ${books.length === 1 ? 'this' : `${books.length}${books.length === 100 ? '+' : ''} matches`}
-             <div class="sub">${books.length === 1 ? esc(books[0].owner ? `${books[0].owner}'s copy` : 'In your library') : 'Tap one for details'}</div></div></div>
+             <div class="sub">${books.length === 1 ? esc(books[0].owner ? `Owner: ${books[0].owner}` : 'In your library') : 'Tap one for details'}</div></div></div>
            <div class="list">${books.map(bookItem).join('')}</div>`
         : `<div class="verdict none"><span class="mark">✗</span><div>Not in your library
              <div class="sub">No title, author or ISBN matches “${esc(q)}”</div></div></div>
@@ -232,7 +231,7 @@ async function showHome(results) {
   const recent = await api('/api/books?sort=recent&limit=5');
   const nudge = CONFIG.missing_isbn
     ? `<a class="verdict maybe" href="#/library?missing=1" style="text-decoration:none"><span class="mark">▮▯▮</span>
-         <div>${CONFIG.missing_isbn} book${CONFIG.missing_isbn === 1 ? '' : 's'} still need a barcode scan
+         <div>${CONFIG.missing_isbn} book${CONFIG.missing_isbn === 1 ? ' still needs' : 's still need'} a barcode scan
          <div class="sub">Tap to see them, then scan to fill in ISBN and edition</div></div></a>` : '';
   results.innerHTML = `${nudge}<p class="stats">${CONFIG.count} book${CONFIG.count === 1 ? '' : 's'} in your library</p>
     <h2>Recently added</h2><div class="list">${recent.map(bookItem).join('')}</div>`;
@@ -321,8 +320,7 @@ async function renderLibrary(_m, params) {
       toast('Importing…');
       const r = await post(false);
       toast(`Added ${r.added}, skipped ${r.skipped}`);
-      await loadConfig();
-      load();
+      if (here === visit) renderLibrary(_m, new URLSearchParams()); // new owners, tags and counts as well
     } catch (err) { toast(err.message, true); }
   };
   $('#tag').onchange = (e) => { s.tag = e.target.value; load(); };
@@ -365,7 +363,7 @@ async function renderBook(m) {
       ${fact('ISBN-13', b.isbn13)}
       ${fact('ISBN-10', b.isbn10)}
       ${fact('Copies', b.copies > 1 ? b.copies : '')}
-      ${fact('Added', (b.created_at || '').slice(0, 10))}
+      ${fact('Added', b.created_at && todayISO(new Date(`${b.created_at.replace(' ', 'T')}Z`)))}
     </dl></div>
     <div class="card readcard">
       <div class="readrow">
@@ -724,10 +722,12 @@ function decodeCanvas(canvas, reader) {
   return '';
 }
 
-/** Decode a still photo (taken with the phone's own camera app, which focuses far better than a video feed). */
+/** Decode a still photo (taken with the phone's own camera app, which focuses far better than a video feed).
+ *  Returns the ISBN, else any other barcode in it, else ''. */
 async function decodePhoto(file) {
   await loadScript('/static/vendor/zxing.min.js');
   const reader = zxingReader();
+  let other = '';
   const bmp = await createImageBitmap(file);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -739,9 +739,10 @@ async function decodePhoto(file) {
       ctx.drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
       const text = decodeCanvas(canvas, reader);
       if (ISBN_BARCODE.test(text)) return text;
+      other = other || text;
     }
   }
-  return '';
+  return other;
 }
 
 /** Ask the camera for continuous autofocus (barcodes are small, so a soft image never decodes). */
@@ -836,8 +837,10 @@ async function renderBarcode(_m, params) {
     let isbn = '';
     try { isbn = await decodePhoto(file); } catch { /* fall through to the message */ }
     if (run !== scanRun) return;
-    if (isbn) return handle(isbn);
-    result.innerHTML = `<div class="warnbox">Couldn't read a barcode in that photo. Get closer, keep the barcode flat and sharp, or type the ISBN.</div>
+    if (ISBN_BARCODE.test(isbn)) return handle(isbn);
+    result.innerHTML = `<div class="warnbox">${isbn
+      ? `That barcode (${esc(isbn)}) isn't an ISBN. Look for one that starts with 978 or 979, or type the ISBN.`
+      : "Couldn't read a barcode in that photo. Get closer, keep the barcode flat and sharp, or type the ISBN."}</div>
       <div class="actions"><button class="btn primary" id="next">Try again</button></div>`;
     $('#next').onclick = resume;
   };
@@ -906,7 +909,9 @@ function showScanResult(result, data, resume, target) {
 
   const here = visit;
   const applyTo = async (id, btn) => {
+    const label = btn.textContent;
     btn.disabled = true;
+    btn.textContent = 'Looking up the details…';
     try {
       const updated = await api(`/api/books/${id}/apply-isbn`, { json: { isbn: b.isbn13 } });
       toast(updated.details_found ? `Updated “${updated.title}”`
@@ -914,7 +919,7 @@ function showScanResult(result, data, resume, target) {
       if (here !== visit) return;
       if (target) location.hash = `#/book/${updated.id}`;   // came from a record: go back to it
       else resume();                                         // batch mode: keep scanning
-    } catch (e) { toast(e.message, true); btn.disabled = false; }
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = label; }
   };
   $$('[data-apply]', result).forEach((btn) => { btn.onclick = () => applyTo(btn.dataset.apply, btn); });
   $$('[data-refresh]', result).forEach((btn) => { btn.onclick = () => applyTo(btn.dataset.refresh, btn); });
@@ -923,6 +928,7 @@ function showScanResult(result, data, resume, target) {
   if ($('#addScanned', result)) $('#addScanned').onclick = async () => {
     const btn = $('#addScanned');
     btn.disabled = true;
+    btn.textContent = 'Adding…';
     const owner = $('#s_owner').value;
     if (owner) store('lastOwner', owner);
     const { categories, source, ...book } = b;
@@ -934,7 +940,7 @@ function showScanResult(result, data, resume, target) {
       toast(`Added “${saved.title}”`);
       if (here !== visit) return;
       resume();
-    } catch (e) { toast(e.message, true); btn.disabled = false; }
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Add as a new book'; }
   };
 }
 

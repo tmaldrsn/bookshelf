@@ -284,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nStopped: {e}. What is listed above is done. Run the same command again to continue,"
               " or leave out --enrich to import without online details.", file=sys.stderr)
         return 1
-    print(f"\nAdded {stats['added']}, skipped {stats['skipped']} duplicates"
+    print(f"\nAdded {stats['added']}, skipped {stats['skipped']} (already in the library, or no title)"
           + (f", enriched {stats['enriched']}, no online match for {stats['unmatched']}" if args.enrich else ""))
     return 0
 

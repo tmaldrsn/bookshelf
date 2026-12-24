@@ -120,6 +120,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .searchbox input {
   padding: 14px 44px 14px 46px; font-size: 18px; border-radius: 14px; box-shadow: var(--shadow);
 }
+.searchbox input::-webkit-search-cancel-button { display: none; } /* the app has its own × */
 .searchbox .icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
 .searchbox .clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; width: 40px; height: 40px; color: var(--muted); font-size: 22px; cursor: pointer; }
 
@@ -141,7 +142,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   text-decoration: none; color: inherit; box-shadow: var(--shadow);
 }
 .item .meta { min-width: 0; flex: 1; }
-.item .title { font-weight: 700; line-height: 1.25; }
+.item .title { font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 .item .authors { color: var(--muted); font-size: .92rem; }
 .item .chips { margin-top: 4px; }
 .cover {
@@ -157,6 +158,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   display: inline-block; padding: 2px 8px; margin: 2px 4px 2px 0;
   border-radius: 999px; background: var(--surface-2); color: var(--text);
   font-size: .75rem; font-weight: 600; white-space: nowrap;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;
 }
 .chip.owner { background: var(--accent-soft); color: var(--accent); }
 .chip.edition { background: var(--warn-soft); color: var(--warn); }
@@ -181,14 +183,15 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 3px rgba(0,0,0,.3);
 }
 .readrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.grid .gt { font-size: .8rem; font-weight: 600; margin-top: 6px; line-height: 1.2;
+.grid .gt { overflow-wrap: anywhere; font-size: .8rem; font-weight: 600; margin-top: 6px; line-height: 1.2;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .grid .ga { font-size: .72rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- detail ---------- */
 .detail-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
 .detail-head .cover { width: 120px; height: 180px; font-size: .8rem; }
-.detail-head h1 { margin-bottom: .25rem; }
+.detail-head > div { min-width: 0; }
+.detail-head h1 { margin-bottom: .25rem; overflow-wrap: anywhere; }
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
 dl.facts dt { color: var(--muted); font-size: .9rem; }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }

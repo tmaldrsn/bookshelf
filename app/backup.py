@@ -76,6 +76,11 @@ def create_backup(dest: Path, keep: int) -> Path:
 def restore(archive: Path) -> None:
     if not archive.is_file():
         sys.exit(f"No such backup: {archive}")
+    if not zipfile.is_zipfile(archive):
+        sys.exit(f"Not a backup (not a zip file): {archive}. Nothing was changed.")
+    with zipfile.ZipFile(archive) as z:
+        if db.DB_PATH.name not in z.namelist():
+            sys.exit(f"Not a Bookshelf backup (no {db.DB_PATH.name} in it): {archive}. Nothing was changed.")
     db.DATA_DIR.mkdir(parents=True, exist_ok=True)
     # keep what's there, just in case
     if db.DB_PATH.exists():

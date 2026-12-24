@@ -275,24 +275,37 @@ def export_csv():
 
 db.COVERS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/covers", StaticFiles(directory=db.COVERS_DIR), name="covers")
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+# Browsers may keep these files but have to ask each time whether they're current. Without it a phone goes on with the
+# old app for hours or days after an update.
+ALWAYS_CHECK = {"Cache-Control": "no-cache"}
+
+
+class AppFiles(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(ALWAYS_CHECK)
+        return response
+
+
+app.mount("/static", AppFiles(directory=STATIC), name="static")
 
 
 @app.get("/manifest.webmanifest")
 def manifest():
-    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json", headers=ALWAYS_CHECK)
 
 
 @app.get("/sw.js")
 def service_worker():
-    return FileResponse(STATIC / "sw.js", media_type="text/javascript")
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers=ALWAYS_CHECK)
 
 
 @app.get("/{path:path}")
 def spa(path: str):
     if path.startswith("api/"):
         raise HTTPException(404)
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers=ALWAYS_CHECK)
 
 
 def run() -> None:

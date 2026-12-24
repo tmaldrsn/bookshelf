@@ -1,5 +1,5 @@
 // Minimal service worker: cache the app shell so it opens instantly; API calls always go to the network.
-const CACHE = 'bookshelf-v1';
+const CACHE = 'bookshelf-v2';
 const SHELL = ['/', '/static/styles.css', '/static/app.js', '/static/icon.svg'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))));
 self.addEventListener('activate', (e) => e.waitUntil(

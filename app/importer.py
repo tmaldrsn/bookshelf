@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+import io
 import json
 import re
 import sys
@@ -48,16 +49,19 @@ def _dupes(row: dict) -> list[dict]:
     return found
 
 
-def load_rows(path: Path) -> list[dict]:
-    if path.suffix.lower() == ".json":
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+def parse_rows(text: str, is_json: bool) -> list[dict]:
+    if is_json:
+        data = json.loads(text.lstrip("\ufeff"))
         if isinstance(data, dict):
             data = data.get("books", [])
         rows = data
     else:
-        with path.open(newline="", encoding="utf-8-sig") as f:
-            rows = list(csv.DictReader(f))
+        rows = list(csv.DictReader(io.StringIO(text.lstrip("\ufeff"), newline="")))
     return [normalize_row(r) for r in rows if isinstance(r, dict)]
+
+
+def load_rows(path: Path) -> list[dict]:
+    return parse_rows(path.read_text(encoding="utf-8-sig"), path.suffix.lower() == ".json")
 
 
 def normalize_row(raw: dict) -> dict:

@@ -251,7 +251,7 @@ async function renderLibrary(_m, params) {
       </select>
     </div>
     <div id="grid"></div>
-    <p class="small muted" style="margin-top:24px;text-align:center"><a href="/api/export.csv">Export CSV</a></p>`;
+    <p class="small muted" style="margin-top:24px;text-align:center"><a href="/api/export.csv">Export CSV</a> · <label style="cursor:pointer;text-decoration:underline">Import CSV<input type="file" id="importfile" accept=".csv,.json,text/csv,application/json" hidden></label></p>`;
 
   const load = async () => {
     const qs = new URLSearchParams({ owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read });
@@ -277,6 +277,28 @@ async function renderLibrary(_m, params) {
       $$('#ownerFilters button[data-owner]').forEach((b) => b.classList.toggle('on', b === btn));
     }
     load();
+  };
+  $('#importfile').onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const post = (dry) => {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('dry_run', dry);
+      return api('/api/import', { method: 'POST', body: fd });
+    };
+    try {
+      toast('Checking file…');
+      const p = await post(true);
+      if (!p.added) { toast(`Nothing new: ${p.skipped} already in your library`); return; }
+      if (!confirm(`Add ${p.added} book${p.added === 1 ? '' : 's'} from ${file.name}? (${p.skipped} already in your library or skipped.)`)) return;
+      toast('Importing…');
+      const r = await post(false);
+      toast(`Added ${r.added}, skipped ${r.skipped}`);
+      await loadConfig();
+      load();
+    } catch (err) { toast(err.message, true); }
   };
   $('#tag').onchange = (e) => { s.tag = e.target.value; load(); };
   $('#sort').onchange = (e) => { s.sort = e.target.value; load(); };

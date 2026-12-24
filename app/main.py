@@ -13,12 +13,12 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from fastapi import FastAPI, File, HTTPException, UploadFile  # noqa: E402
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile  # noqa: E402
 from fastapi.responses import FileResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, field_validator  # noqa: E402
 
-from . import db, lookup  # noqa: E402
+from . import db, importer, lookup  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 OWNERS = [o.strip() for o in os.environ.get("BOOKSHELF_OWNERS", "Me,Spouse,Shared").split(",") if o.strip()]
@@ -217,6 +217,27 @@ async def lookup_books(q: str):
     if not q:
         return []
     return await lookup.lookup_query(q)
+
+
+# ---------- import ----------
+
+@app.post("/api/import")
+async def import_books(file: UploadFile = File(...), dry_run: bool = Form(True),
+                       enrich: bool = Form(False), owner: str = Form("")):
+    data = await file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "File too large (25 MB max)")
+    try:
+        rows = importer.parse_rows(data.decode("utf-8", errors="replace"),
+                                   (file.filename or "").lower().endswith(".json"))
+    except ValueError as e:
+        raise HTTPException(400, f"Could not read file: {e}") from e
+    if not rows:
+        raise HTTPException(400, "No rows found. CSV needs a header row with at least a title column.")
+    if not any(r.get("title") for r in rows):
+        raise HTTPException(400, "No title column found.")
+    stats = await importer.import_rows(rows, enrich=enrich, dry_run=dry_run, owner=owner.strip())
+    return {"rows": len(rows), "dry_run": dry_run, **stats}
 
 
 # ---------- export ----------

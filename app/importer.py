@@ -127,6 +127,9 @@ def normalize_row(raw: dict) -> dict:
             value = str(value)
         row[k] = value
     out = {k: v for k, v in row.items() if k in db.FIELDS}
+    if added := _read_date(str(row.get("created_at", ""))):
+        time = re.search(r"\d\d:\d\d:\d\d", str(row["created_at"]))
+        out["created_at"] = f"{added} {time[0] if time else '00:00:00'}"
     if unread_date:
         out["notes"] = f"{out.get('notes', '')}\nRead: {unread_date}".strip()
     conf = str(raw.get("confidence", "") or raw.get("read_confidence", "")).strip().lower()

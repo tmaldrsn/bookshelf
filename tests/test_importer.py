@@ -5,13 +5,19 @@ import contextlib
 import io
 import unittest
 
-from app import db, importer
+from app import db, importer, main
 from tests.test_search import LibraryCase
 
 
 def run(rows, **kw):
     with contextlib.redirect_stdout(io.StringIO()):
         return asyncio.run(importer.import_rows(rows, enrich=False, **{"dry_run": False, **kw}))
+
+
+def export() -> bytes:
+    async def body():
+        return b"".join([c if isinstance(c, bytes) else c.encode() async for c in main.export_csv().body_iterator])
+    return asyncio.run(body())
 
 
 class IsbnTests(LibraryCase):
@@ -54,6 +60,16 @@ class ValueTests(LibraryCase):
         stats = run([{"title": "Persuasion", "authors": "Jane Austen", "isbn13": "9780141439686"},
                      {"title": "Emma", "authors": "Jane Austen", "isbn13": "9780553380163"}])
         self.assertEqual((stats["added"], stats["skipped"]), (1, 1))  # the other Emma is another edition
+
+    def test_export_and_import_keep_the_added_date_and_accents(self):
+        run([{"title": "Cien años de soledad", "created_at": "2024-03-05 21:10:11"}, {"title": "New"}])
+        data = export()
+        self.assertTrue(data.startswith(b"\xef\xbb\xbf"))  # without this mark Excel breaks the accents
+        for b in db.list_books():
+            db.delete_book(b["id"])
+        run(importer.parse_rows(importer.decode(data), False))
+        self.assertEqual([(b["title"], b["created_at"][:10]) for b in db.list_books()][-1],
+                         ("Cien años de soledad", "2024-03-05"))
 
     def test_counts_and_pages(self):
         for raw, want in (("2.0", 2), ("3", 3), (4, 4), ("0", None), ("-5", None), ("two", None)):

@@ -267,7 +267,7 @@ def export_csv():
     w.writerow(cols)
     for b in books:
         w.writerow([",".join(b[c]) if c == "tags" else (b[c] if b[c] is not None else "") for c in cols])
-    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+    return StreamingResponse(iter([buf.getvalue().encode("utf-8-sig")]), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": "attachment; filename=bookshelf.csv"})
 
 

@@ -211,6 +211,8 @@ def create_book(data: dict) -> dict:
     fields = _prepare(data)
     if not fields.get("title"):
         raise ValueError("title is required")
+    if data.get("created_at"):  # from an exported file: keep the day it was really added
+        fields["created_at"] = data["created_at"]
     cols = ", ".join(fields)
     marks = ", ".join("?" for _ in fields)
     with connect() as conn:

@@ -38,5 +38,36 @@ class EncodingTests(unittest.TestCase):
             self.assertEqual(rows, [{"title": "Café Müller", "authors": "José"}], enc)
 
 
+class ValueTests(LibraryCase):
+    def test_preview_counts_what_the_import_adds(self):
+        rows = [{"title": "Emma", "authors": "Jane Austen", "isbn13": "9780141439587"},
+                {"title": "Emma", "authors": "Jane Austen"}, {"title": "emma", "authors": "Austen"},
+                {"title": "Emma", "authors": "Jane Austen", "isbn13": "9780553380163"},
+                {"title": "Dune"}, {"title": "Dune"}, {"title": "Dune Messiah"}]
+        preview = run([dict(r) for r in rows], dry_run=True)
+        self.assertEqual(db.count_books(), 0)
+        self.assertEqual(preview, run(rows))
+
+    def test_counts_and_pages(self):
+        for raw, want in (("2.0", 2), ("3", 3), (4, 4), ("0", None), ("-5", None), ("two", None)):
+            self.assertEqual(importer.normalize_row({"title": "A", "copies": raw}).get("copies"), want, raw)
+
+    def test_read_dates(self):
+        for raw, want in (("2025-12-24", "2025-12-24"), ("2021/05/03", "2021-05-03"), ("12/24/2025", "2025-12-24"),
+                          ("24.12.2025", "2025-12-24"), ("2025-12-24 10:00:00", "2025-12-24")):
+            self.assertEqual(importer.normalize_row({"title": "A", "read_at": raw})["read_at"], want, raw)
+        for raw in ("last summer", "03/04/2025"):  # the second could be March or April
+            row = importer.normalize_row({"title": "A", "read_at": raw, "notes": "Gift"})
+            self.assertNotIn("read_at", row)
+            self.assertEqual(row["notes"], f"Gift\nRead: {raw}")
+
+    def test_other_separators_and_plain_numbers(self):
+        for sep in ";\t":
+            self.assertEqual(importer.parse_rows(f"title{sep}authors\nA, B{sep}C\n", False),
+                             [{"title": "A, B", "authors": "C"}])
+        self.assertEqual(importer.parse_rows('[{"title": 1984, "isbn": 9780141439587}]', True),
+                         [{"title": "1984", "isbn13": "9780141439587"}])
+
+
 if __name__ == "__main__":
     unittest.main()

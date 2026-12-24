@@ -6,7 +6,9 @@ import difflib
 import os
 import re
 import sqlite3
-from contextlib import contextmanager
+import tempfile
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 DATA_DIR = Path(os.environ.get("BOOKSHELF_DATA_DIR", Path(__file__).resolve().parent.parent / "data"))
@@ -73,9 +75,26 @@ def init() -> None:
             conn.execute("ALTER TABLE books ADD COLUMN read_at TEXT NOT NULL DEFAULT ''")
 
 
+_scratch: ContextVar[Path | None] = ContextVar("scratch_db", default=None)
+
+
+@contextmanager
+def scratch_copy():
+    """Within this block, and only for the current task, reads and writes go to a copy that is thrown away."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        path = Path(tmp) / "scratch.db"
+        with connect() as src, closing(sqlite3.connect(path)) as dst:
+            src.backup(dst)
+        token = _scratch.set(path)
+        try:
+            yield
+        finally:
+            _scratch.reset(token)
+
+
 @contextmanager
 def connect():
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn = sqlite3.connect(_scratch.get() or DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")

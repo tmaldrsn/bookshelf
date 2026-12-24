@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+import datetime
 import io
 import json
 import re
@@ -66,7 +67,10 @@ def parse_rows(text: str, is_json: bool) -> list[dict]:
             data = data.get("books", [])
         rows = data
     else:
-        rows = list(csv.DictReader(io.StringIO(text.lstrip("\ufeff"), newline="")))
+        text = text.lstrip("\ufeff")
+        header = text.partition("\n")[0]
+        delimiter = max(",;\t", key=header.count)  # Excel uses ; in much of Europe
+        rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter))
     return [normalize_row(r) for r in rows if isinstance(r, dict)]
 
 
@@ -74,9 +78,30 @@ def load_rows(path: Path) -> list[dict]:
     return parse_rows(decode(path.read_bytes()), path.suffix.lower() == ".json")
 
 
+def _read_date(text: str) -> str:
+    """YYYY-MM-DD, or '' when the text isn't a date or could be two (03/04/2025)."""
+    m = re.match(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)", text.strip())
+    if m:
+        y, mo, d = map(int, m.groups())
+    elif m := re.match(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?!\d)", text.strip()):
+        a, b, y = map(int, m.groups())
+        if a <= 12 and b <= 12 and a != b:
+            return ""
+        mo, d = (b, a) if a > 12 else (a, b)
+    else:
+        return ""
+    try:
+        return datetime.date(y, mo, d).isoformat()
+    except ValueError:
+        return ""
+
+
 def normalize_row(raw: dict) -> dict:
     row: dict = {}
+    unread_date = ""
     for key, value in raw.items():
+        if not isinstance(key, str):
+            continue  # cells beyond the last header
         k = ALIASES.get(key.strip().lower().replace(" ", "_"), key.strip().lower().replace(" ", "_"))
         if value is None or value == "":
             continue
@@ -86,11 +111,23 @@ def normalize_row(raw: dict) -> dict:
             value = [t for t in re.split(r"[;,]", value) if t.strip()]
         if k in ("page_count", "copies"):
             try:
-                value = int(value)
-            except (TypeError, ValueError):
+                value = int(float(value))
+            except (TypeError, ValueError, OverflowError):
                 continue
+            if not 0 < value < 1_000_000:
+                continue
+        elif k == "read_at":
+            date = _read_date(str(value))
+            if not date:
+                unread_date = str(value).strip()
+                continue
+            value = date
+        elif k in TEXT_FIELDS and not isinstance(value, (str, list, dict)):
+            value = str(value)
         row[k] = value
     out = {k: v for k, v in row.items() if k in db.FIELDS}
+    if unread_date:
+        out["notes"] = f"{out.get('notes', '')}\nRead: {unread_date}".strip()
     conf = str(raw.get("confidence", "") or raw.get("read_confidence", "")).strip().lower()
     if conf in ("high", "medium", "low"):
         out["tags"] = [*out.get("tags", []), f"read:{conf}"]
@@ -152,8 +189,16 @@ async def _enrich(row: dict, full: bool = False) -> tuple[dict, str, str]:
     return fill, f"{'full details' if full else 'description/cover'} from title match ({meta['source']}), {conf}", conf
 
 
-async def import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
-                      owner: str = "", location: str = "", full: bool = False) -> dict:
+async def import_rows(rows: list[dict], *, dry_run: bool, **options) -> dict:
+    if not dry_run:
+        return await _import_rows(rows, dry_run=False, **options)
+    # Really import, into a throwaway copy: that also finds books listed twice in the file.
+    with db.scratch_copy():
+        return await _import_rows(rows, dry_run=True, **options)
+
+
+async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
+                       owner: str = "", location: str = "", full: bool = False) -> dict:
     stats = {"added": 0, "skipped": 0, "enriched": 0, "unmatched": 0, "warnings": []}
     sem = asyncio.Semaphore(4)
 
@@ -196,9 +241,7 @@ async def import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
 
         print(f"  + {label}" + (f"  [{note}]" if note else ""))
         stats["added"] += 1
-        if dry_run:
-            continue
-        if row.get("cover_url", "").startswith("http"):
+        if not dry_run and row.get("cover_url", "").startswith("http"):
             name = await lookup.download_cover(row["cover_url"])
             if name:
                 row["cover_file"] = name

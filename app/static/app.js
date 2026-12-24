@@ -423,7 +423,7 @@ function bookForm(b) {
       </select></div>
     </div>
     <div class="field"><label for="f_copies">Copies</label>
-      <input type="number" id="f_copies" name="copies" min="1" value="${esc(b.copies || 1)}" inputmode="numeric"></div>
+      <input type="number" id="f_copies" name="copies" min="1" max="999" value="${esc(b.copies || 1)}" inputmode="numeric"></div>
     <div class="field"><label for="f_tags">Tags</label>
       <input type="text" id="f_tags" name="tags" value="${esc((b.tags || []).join(', '))}" placeholder="fantasy, to-read, gift">
       <div class="hint" id="tagSuggest">${CONFIG.tags.slice(0, 12).map((t) => `<button type="button" class="chip" data-tag="${esc(t)}" style="border:0;cursor:pointer">+ ${esc(t)}</button>`).join('')}</div>
@@ -432,7 +432,7 @@ function bookForm(b) {
     <div class="grid2">${f('publisher', 'Publisher')}${f('published_year', 'Year', 'inputmode="numeric"')}</div>
     <div class="grid2">
       <div class="field"><label for="f_page_count">Pages</label>
-        <input type="number" id="f_page_count" name="page_count" value="${esc(b.page_count ?? '')}" inputmode="numeric"></div>
+        <input type="number" id="f_page_count" name="page_count" min="1" max="99999" value="${esc(b.page_count ?? '')}" inputmode="numeric"></div>
       ${f('cover_url', 'Cover image URL', 'type="url"')}
     </div>
     <div class="field"><label for="f_notes">Notes</label><textarea id="f_notes" name="notes">${esc(b.notes)}</textarea></div>
@@ -441,8 +441,17 @@ function bookForm(b) {
   </form>`;
 }
 
+/** Same check digit rule as the server's valid_isbn. */
+function validISBN(value) {
+  const s = value.replace(/[^0-9X]/gi, '').toUpperCase();
+  if (/^\d{13}$/.test(s)) return [...s].reduce((sum, d, i) => sum + d * (i % 2 ? 3 : 1), 0) % 10 === 0;
+  if (/^\d{9}[\dX]$/.test(s)) return [...s].reduce((sum, d, i) => sum + (d === 'X' ? 10 : +d) * (10 - i), 0) % 11 === 0;
+  return false;
+}
+
 function wireForm(onSubmit) {
   const form = $('#bookForm');
+  const initial = Object.fromEntries(new FormData(form));
   $('#tagSuggest').onclick = (e) => {
     const tag = e.target.dataset.tag;
     if (!tag) return;
@@ -457,6 +466,10 @@ function wireForm(onSubmit) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
+    if (!data.title.trim()) { toast('Please enter a title', true); form.title.focus(); return; }
+    const typo = ['isbn13', 'isbn10'].map((k) => data[k].trim() !== initial[k] && data[k].trim())
+      .find((v) => v && !validISBN(v));
+    if (typo && !confirm(`“${typo}” is not a valid ISBN, so scanning the book won't find it. Save anyway?`)) return;
     data.tags = data.tags.split(',').map((t) => t.trim()).filter(Boolean);
     data.page_count = data.page_count ? parseInt(data.page_count, 10) : null;
     data.copies = parseInt(data.copies, 10) || 1;

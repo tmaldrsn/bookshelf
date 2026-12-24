@@ -274,6 +274,29 @@ def count_missing_isbn() -> int:
         return conn.execute("SELECT COUNT(*) FROM books WHERE isbn13 = '' AND isbn10 = ''").fetchone()[0]
 
 
+NUMBER_WORDS = {w: str(n) for words in (
+    "one two three four five six seven eight nine ten eleven twelve",
+    "i ii iii iv v vi vii viii ix x xi xii",
+) for n, w in enumerate(words.split(), 1)}
+
+
+def _numbers(text: str) -> set[str]:
+    """Every number in a text, however it's written: 'Vol. 03', 'volume three' and 'III' all give '3'."""
+    out = set()
+    for t in re.findall(r"\d+(?:\.\d+)?|[^\W\d_]+", (text or "").lower()):
+        if t[0].isdigit():
+            whole, _, part = t.partition(".")
+            out.add((whole.lstrip("0") or "0") + (f".{part}" if part.strip("0") else ""))
+        elif t in NUMBER_WORDS:
+            out.add(NUMBER_WORDS[t])
+    return out
+
+
+def _fts_token(t: str) -> str:
+    # Words match by prefix while you type, but volume 1 isn't volume 10.
+    return f'"{t}"' if t.isdigit() and len(t) <= 2 else f'"{t}"*'
+
+
 def search(q: str, limit: int = 25) -> list[dict]:
     """Prefix full-text search, ISBN lookup, then a fuzzy fallback for typos."""
     q = (q or "").strip()
@@ -294,7 +317,7 @@ def search(q: str, limit: int = 25) -> list[dict]:
 
         tokens = re.findall(r"\w+", q.lower())
         if tokens:
-            match = " ".join(f'"{t}"*' for t in tokens)
+            match = " ".join(_fts_token(t) for t in tokens)
             rows = conn.execute(
                 f"SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
                 f" WHERE books_fts MATCH ? ORDER BY bm25(books_fts, {FTS_WEIGHTS}) LIMIT ?",
@@ -309,8 +332,13 @@ def search(q: str, limit: int = 25) -> list[dict]:
 
 def _fuzzy(conn: sqlite3.Connection, q: str, limit: int) -> list[sqlite3.Row]:
     q = q.lower()
+    wanted = _numbers(q)
     scored = []
     for row in conn.execute("SELECT * FROM books"):
+        # Letters may be mistyped, but another number is another book.
+        if wanted and not wanted <= _numbers(
+                " ".join((row["title"], row["subtitle"], row["authors"], row["series"], row["series_number"]))):
+            continue
         best = 0.0
         for text in (row["title"], f"{row['title']} {row['subtitle']}", row["authors"], row["series"]):
             text = (text or "").lower()

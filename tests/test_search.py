@@ -45,5 +45,33 @@ class EditionTests(LibraryCase):
         self.assertEqual(importer._dupes({"title": "Dune", "isbn13": "9780575018648"}), [])
 
 
+class NumberTests(LibraryCase):
+    """The volume number is the point of the question in a shop, not a typo."""
+
+    def setUp(self):
+        super().setUp()
+        for title, series, number in [("Saga, Volume 1", "Saga", "1"), ("Saga, Volume 2", "Saga", "2"),
+                                      ("The Final Empire", "Mistborn", "1"), ("1984", "", ""),
+                                      ("One Hundred Years of Solitude", "", "")]:
+            db.create_book({"title": title, "authors": "V. Test", "series": series, "series_number": number})
+
+    def test_a_volume_not_owned(self):
+        for q in ("saga volume 3", "saga 3", "saga vol. 3", "saga volume three", "saga iii",
+                  "mistborn 2", "1948"):
+            self.assertEqual(self.titles(q), [], q)
+
+    def test_a_volume_owned(self):
+        for q in ("saga volume 2", "saga 2", "saga volume two", "saga ii", "sga volume 2"):
+            self.assertEqual(self.titles(q), ["Saga, Volume 2"], q)
+        self.assertEqual(self.titles("mistborn 1"), ["The Final Empire"])
+        self.assertEqual(self.titles("1984"), ["1984"])
+        self.assertEqual(self.titles("one hundred years of solitud"), ["One Hundred Years of Solitude"])
+
+    def test_volume_1_is_not_volume_10(self):
+        db.create_book({"title": "Bleach, Vol. 10", "authors": "Tite Kubo", "series": "Bleach", "series_number": "10"})
+        self.assertEqual(self.titles("bleach vol 1"), [])
+        self.assertEqual(self.titles("bleach 10"), ["Bleach, Vol. 10"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -44,9 +44,10 @@ TEXT_FIELDS = [f for f in db.FIELDS if f not in ("page_count", "tags", "copies",
 def _dupes(row: dict) -> list[dict]:
     found = db.find_existing(row["title"], row.get("authors", ""), row.get("isbn13", ""), row.get("isbn10", ""))
     if found and row.get("isbn13"):
-        # A different ISBN means a different edition you also own, so only an ISBN match is a duplicate.
+        # A different ISBN means a different edition you also own. A record without one is the same book, not scanned yet.
         i13, i10 = db.normalize_isbns(row.get("isbn13", ""), row.get("isbn10", ""))
-        found = [d for d in found if (i13 and d["isbn13"] == i13) or (i10 and not d["isbn13"] and d["isbn10"] == i10)]
+        found = [d for d in found if (i13 and d["isbn13"] == i13) or (i10 and not d["isbn13"] and d["isbn10"] == i10)
+                 or not (d["isbn13"] or d["isbn10"])]
     return found
 
 

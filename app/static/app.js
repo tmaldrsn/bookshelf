@@ -541,8 +541,9 @@ async function renderAdd(_m, params) {
 
   wireForm(async (data) => {
     // Warn about duplicates before saving.
-    const probe = data.isbn13 || data.isbn10 || data.title;
-    const dupes = await api(`/api/search?q=${encodeURIComponent(probe)}&limit=5`);
+    // Look for the title too: a copy added without an ISBN can't be found by it.
+    const probes = [data.isbn13 || data.isbn10, data.title].filter(Boolean);
+    const dupes = (await Promise.all(probes.map((q) => api(`/api/search?q=${encodeURIComponent(q)}&limit=25`)))).flat();
     const same = dupes.filter((d) => d.title.toLowerCase() === data.title.trim().toLowerCase()
       || (data.isbn13 && d.isbn13 === data.isbn13.replace(/[^0-9X]/gi, '')));
     if (same.length && !confirm(`You already have “${same[0].title}”${same[0].owner ? ` (${same[0].owner})` : ''}. Add it anyway?`)) return;

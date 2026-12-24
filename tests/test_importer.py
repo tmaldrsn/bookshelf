@@ -48,6 +48,13 @@ class ValueTests(LibraryCase):
         self.assertEqual(db.count_books(), 0)
         self.assertEqual(preview, run(rows))
 
+    def test_book_owned_without_isbn_is_a_duplicate_of_the_same_book_with_one(self):
+        run([{"title": "Persuasion", "authors": "Jane Austen"},
+             {"title": "Emma", "authors": "Jane Austen", "isbn13": "9780141439587"}])
+        stats = run([{"title": "Persuasion", "authors": "Jane Austen", "isbn13": "9780141439686"},
+                     {"title": "Emma", "authors": "Jane Austen", "isbn13": "9780553380163"}])
+        self.assertEqual((stats["added"], stats["skipped"]), (1, 1))  # the other Emma is another edition
+
     def test_counts_and_pages(self):
         for raw, want in (("2.0", 2), ("3", 3), (4, 4), ("0", None), ("-5", None), ("two", None)):
             self.assertEqual(importer.normalize_row({"title": "A", "copies": raw}).get("copies"), want, raw)

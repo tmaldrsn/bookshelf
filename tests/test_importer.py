@@ -37,6 +37,16 @@ class IsbnTests(LibraryCase):
         self.assertEqual({b["isbn13"] for b in db.list_books()}, {"9780141439587", "9780553380163"})
 
 
+class OutputTests(LibraryCase):
+    def test_titles_the_console_cannot_show(self):
+        for encoding in ("ascii", "cp1252"):
+            out = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
+            with contextlib.redirect_stdout(out):
+                rows = [{"title": f"Zafón 村上 {encoding}"}, {"title": f"Plain {encoding}"}, {"title": f"Zafón 村上 {encoding}"}]
+                stats = asyncio.run(importer.import_rows(rows, enrich=False, dry_run=False))
+            self.assertEqual((stats["added"], stats["skipped"]), (2, 1))
+
+
 class TwiceTests(LibraryCase):
     def test_two_imports_of_the_same_file_at_once(self):
         async def slow_cover(url):

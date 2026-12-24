@@ -184,6 +184,13 @@ def _surname(authors: str) -> str:
 RETRY_SECONDS = 3
 
 
+def _say(line: str) -> None:
+    """Print, also where the output can't show every letter. A server started by a script may know only ASCII, and an
+    import must not stop because of that."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(line.encode(encoding, "replace").decode(encoding))
+
+
 FULL_KEYS = ("title", "subtitle", "authors", "isbn13", "isbn10", "publisher",
              "published_year", "page_count", "description", "cover_url")
 
@@ -238,7 +245,7 @@ async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
     for row in rows:
         await asyncio.sleep(0)  # a long file must not keep the other phone waiting
         if not row.get("title"):
-            print("  ! skipped a row with no title")
+            _say("  ! skipped a row with no title")
             stats["skipped"] += 1
             stats["skipped_titles"].append("(a row without a title)")
             continue
@@ -247,11 +254,11 @@ async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
         label = row["title"] + (f": {row['subtitle']}" if row.get("subtitle") else "") + (f" — {row['authors']}" if row.get("authors") else "")
 
         if warning := _drop_damaged_isbns(row):
-            print(f"  ! {warning}")
+            _say(f"  ! {warning}")
             stats["warnings"].append(warning)
         dupes = _dupes(row)
         if dupes:
-            print(f"  = already have: {label}")
+            _say(f"  = already have: {label}")
             stats["skipped"] += 1
             stats["skipped_titles"].append(label)
             continue
@@ -276,21 +283,21 @@ async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
                 stats["unmatched"] += 1
             # Filling in an ISBN can reveal a duplicate we couldn't see before.
             if row.get("isbn13") and _dupes(row):
-                print(f"  = already have: {label}")
+                _say(f"  = already have: {label}")
                 stats["skipped"] += 1
                 stats["skipped_titles"].append(label)
                 continue
 
-        print(f"  + {label}" + (f"  [{note}]" if note else ""))
+        _say(f"  + {label}" + (f"  [{note}]" if note else ""))
         if warning := _unsure(row):
-            print(f"    ! {warning}")
+            _say(f"    ! {warning}")
             stats["warnings"].append(warning)
         stats["added"] += 1
         if not dry_run and row.get("cover_url", "").startswith("http"):
             name = await lookup.download_cover(row["cover_url"])
             if _dupes(row):  # added on the other phone while the cover was loading
                 lookup.delete_cover(name)
-                print(f"  = already have: {label}")
+                _say(f"  = already have: {label}")
                 stats["added"] -= 1
                 stats["skipped"] += 1
                 stats["skipped_titles"].append(label)

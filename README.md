@@ -2,7 +2,7 @@
 
 A phone-friendly app for tracking the books you and your partner own, so you can check your inventory while shopping.
 
-- **Search first.** The home screen is a search box: type a title, author or ISBN and instantly see ✓ "You own this" or ✗ "Not in your library". Typos are tolerated ("hobit" finds *The Hobbit*).
+- **Search first.** The home screen is a search box: type a title, author or ISBN and instantly see ✓ "You own this" or ✗ "Not in your library". Typos are tolerated: "hobit" finds *The Hobbit* and asks "Did you mean this one?".
 - **Bulk import from a file.** Parse your shelf photos into a JSON or CSV file and load it with the importer (see below). Duplicates are skipped.
 - **Barcode scan to update records.** Scan a book's ISBN barcode and the app matches it to a record you already imported, then fills in the ISBN, publisher, year, pages and cover for *your* edition. Books that still need this are flagged on the home screen and under **Library → Needs ISBN**.
 - **Check in the store.** The same scan tells you whether you own a book, and warns if you own a different edition of it. If you don't own it, you can add it on the spot.

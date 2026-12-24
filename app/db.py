@@ -67,8 +67,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(
 
 # bm25 weights, same order as the FTS columns above.
 FTS_WEIGHTS = "10.0, 3.0, 6.0, 4.0, 10.0, 2.0, 1.0, 1.0, 1.0"
-# What can answer "do we own this?". Notes can't: they mention books you don't have.
-OWNED_COLUMNS = "title subtitle authors series isbn tags publisher edition"
+# Notes aren't in here: they mention books you don't have.
+SEARCH_COLUMNS = "title subtitle authors series isbn tags publisher edition"
 
 
 def init() -> None:
@@ -334,7 +334,8 @@ def _fts_query(tokens: list[str]) -> str:
 
 
 def search(q: str, limit: int = 25) -> list[dict]:
-    """Prefix full-text search, ISBN lookup, then a fuzzy fallback for typos."""
+    """Books that answer "do we own this?": by ISBN, by the words of the title or author, or else by words that look
+    like them. "close" tells the last kind apart: it's a guess at a typo, not a yes."""
     q = (q or "").strip()
     if not q:
         return []
@@ -343,39 +344,44 @@ def search(q: str, limit: int = 25) -> list[dict]:
         digits = clean_isbn(q)
         if len(digits) in (10, 13) and re.fullmatch(r"[0-9Xx\-\s]+", q):
             i13, i10 = normalize_isbns(digits, None)
-            rows = conn.execute(
-                f"SELECT * FROM books WHERE {SAME_ISBN}",
-                (i13, i10),
-            ).fetchall()
+            rows = conn.execute(f"SELECT * FROM books WHERE {SAME_ISBN}", (i13, i10)).fetchall()
             # A complete ISBN is one exact edition: don't fall through to a near match.
             if rows or valid_isbn(digits):
-                return [row_to_dict(r) for r in rows]
+                return [{**row_to_dict(r), "close": False} for r in rows]
 
-        tokens = re.findall(r"\w+", q.lower())
-        if tokens:
-            match = f"{{{OWNED_COLUMNS}}} : ({_fts_query(tokens)})"
-            rows = conn.execute(
-                f"SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
-                f" WHERE books_fts MATCH ? ORDER BY bm25(books_fts, {FTS_WEIGHTS}) LIMIT ?",
-                (match, limit),
-            ).fetchall()
-            if rows:
-                return [row_to_dict(r) for r in rows]
-
-        # Fuzzy fallback: handles misspellings like "harry poter".
-        return [row_to_dict(r) for r in _fuzzy(conn, q, limit)]
+        tokens = re.findall(r"\w+", _fold(q))
+        if not tokens:
+            return []
+        rows = conn.execute(
+            f"SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
+            f" WHERE books_fts MATCH ? ORDER BY bm25(books_fts, {FTS_WEIGHTS})",
+            (f"{{{SEARCH_COLUMNS}}} : ({_fts_query(tokens)})",),
+        ).fetchall()
+        found = [(r, False) for r in rows if _is_about(tokens, r)] or _fuzzy(conn, q)
+        return [{**row_to_dict(r), "close": close} for r, close in found[:limit]]
 
 
-def search_notes(q: str, limit: int = 25) -> list[dict]:
-    """Books whose notes mention every word. Says nothing about owning a book by that name."""
-    tokens = re.findall(r"\w+", (q or "").lower())
+def _is_about(typed: list[str], row: sqlite3.Row) -> bool:
+    """Whether the words found are in the title, or are the author's name. Someone looking for "The Gift" doesn't own it
+    because The Hobbit has the tag "gift", nor "The King" because Stephen King wrote The Shining."""
+    words = [w for w in typed if w not in FILLERS and (len(w) > 1 or len(typed) == 1)] or typed
+    title = re.findall(r"\w+", _fold(" ".join((row["title"], row["subtitle"], row["series"], row["isbn13"], row["isbn10"]))))
+    if any(t.startswith(w) for w in words for t in title):
+        return True
+    authors = re.findall(r"\w+", _fold(row["authors"]))
+    return typed[0] not in ARTICLES and all(any(a.startswith(w) for a in authors) for w in words)
+
+
+def search_elsewhere(q: str, limit: int = 25) -> list[dict]:
+    """Books that have every word somewhere, in tags, notes, publisher or edition as well. Doesn't say anything about
+    owning a book called that."""
+    tokens = re.findall(r"\w+", _fold(q or ""))
     if not tokens:
         return []
     with connect() as conn:
         rows = conn.execute(
             "SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid"
-            " WHERE books_fts MATCH ? ORDER BY bm25(books_fts) LIMIT ?",
-            (f"notes : ({_fts_query(tokens)})", limit),
+            " WHERE books_fts MATCH ? ORDER BY bm25(books_fts) LIMIT ?", (_fts_query(tokens), limit),
         ).fetchall()
         return [row_to_dict(r) for r in rows]
 
@@ -402,11 +408,19 @@ def _word_score(typed: str, word: str, alone: bool) -> float:
     return score if score > 0.8 or alone and same_start and score >= 0.75 else 0.0
 
 
-def _fuzzy(conn: sqlite3.Connection, q: str, limit: int) -> list[sqlite3.Row]:
-    """For typos: every word typed has to look like a word of the book. Another word or number is another book."""
+def _joined(text: str) -> set[str]:
+    """The words of a text, and up to three of them written as one: "leguin", "goodomens"."""
+    parts = re.findall(r"\w+", _fold(text))
+    return {"".join(parts[i:i + n]) for n in (1, 2, 3) for i in range(len(parts) - n + 1)}
+
+
+def _fuzzy(conn: sqlite3.Connection, q: str) -> list[tuple[sqlite3.Row, bool]]:
+    """For typos: every word typed has to look like a word of the book. Another word or number is another book.
+    Returns the books, best first, each with whether something had to be guessed."""
     numbers = _numbers(q)
     typed = re.sub(r"\b(?:volume|vol|book|bk|number|no|part)\b[.\s#]*(?=(\w+))",
                    lambda m: "" if _numbers(m[1]) else m[0], _fold(q))
+    asks_for_title = typed.split()[:1] and typed.split()[0] in ARTICLES
     typed = [w for w in re.findall(r"\w+", typed) if w not in FILLERS and not _numbers(w)]
     if not typed:
         return []
@@ -418,32 +432,39 @@ def _fuzzy(conn: sqlite3.Connection, q: str, limit: int) -> list[sqlite3.Row]:
                 scores[word, w] = _word_score(word, w, len(typed) == 1)
         return max((scores[word, w] for w in words), default=0.0)
 
-    def match(i: int, single: set[str], joined: set[str]) -> float:
-        """Total for the words from i on, 0 if one of them isn't in the book."""
-        if i == len(typed):
-            return 0.01
-        score = best(typed[i], joined)
-        rest = match(i + 1, single, joined) if score else 0.0
-        if rest:
-            return score + rest
+    def match(i: int, single: set[str], joined: set[str]) -> list[float]:
+        """A score for each word from i on, [] if one of them isn't in the book."""
+        if score := best(typed[i], joined):
+            if i + 1 == len(typed):
+                return [score]
+            if rest := match(i + 1, single, joined):
+                return [score, *rest]
         # One word of the book typed as two: "earth sea".
-        if i + 1 < len(typed) and (score := best(typed[i] + typed[i + 1], single)) >= 0.95 and (
-                rest := match(i + 2, single, joined)):
-            return 2 * score + rest
-        return 0.0
+        if i + 1 < len(typed) and (score := best(typed[i] + typed[i + 1], single)) >= 0.95:
+            if i + 2 == len(typed):
+                return [score, score]
+            if rest := match(i + 2, single, joined):
+                return [score, score, *rest]
+        return []
 
     found = []
     for row in conn.execute("SELECT * FROM books"):
-        text = " ".join((row["title"], row["subtitle"], row["authors"], row["series"]))
+        title = " ".join((row["title"], row["subtitle"], row["series"]))
+        text = f"{title} {row['authors']}"
         if not numbers <= _numbers(f"{text} {row['series_number']}"):
             continue
-        parts = re.findall(r"\w+", _fold(text))
-        # Several words of the book typed as one: "leguin", "goodomens".
-        joined = {"".join(parts[i:i + n]) for n in (1, 2, 3) for i in range(len(parts) - n + 1)}
-        if total := match(0, set(parts), joined):
-            found.append((total, row))
-    found.sort(key=lambda x: x[0], reverse=True)
-    return [r for _, r in found[:limit]]
+        result = match(0, set(re.findall(r"\w+", _fold(text))), _joined(text))
+        if not result:
+            continue
+        # As in _is_about: about the title, or about nothing but the author.
+        in_title, in_authors = _joined(title), _joined(row["authors"])
+        if not any(best(w, in_title) for w in typed) and (asks_for_title or not all(best(w, in_authors) for w in typed)):
+            continue
+        found.append((sum(result), min(result) < 0.95, row))
+    found.sort(key=lambda x: (x[1], -x[0]))
+    if found and not found[0][1]:
+        found = [f for f in found if not f[1]]  # with real matches there, no guesses
+    return [(row, close) for _, close, row in found]
 
 
 # How sure it is that two titles mean the same book.

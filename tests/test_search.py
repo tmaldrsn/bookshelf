@@ -74,6 +74,7 @@ class NumberTests(LibraryCase):
         for q in ("saga volume 2", "saga 2", "saga volume two", "saga ii", "sagga volume 2"):
             self.assertEqual(self.titles(q), ["Saga, Volume 2"], q)
         self.assertEqual(self.titles("mistborn 1"), ["The Final Empire"])
+        self.assertEqual([b["close"] for q in ("saga volume two", "mistborn 1") for b in db.search(q)], [False, False])
         self.assertEqual(self.titles("1984"), ["1984"])
         self.assertEqual(self.titles("one hundred years of solitud"), ["One Hundred Years of Solitude"])
 
@@ -160,6 +161,42 @@ world war 2|World War II""".splitlines()):
             self.assertEqual(self.titles(q), [title], q)
 
 
+class WhereItMatchesTests(LibraryCase):
+    """Tags, publisher, edition and the author's name are found too, but they don't mean owning a book called that."""
+
+    def setUp(self):
+        super().setUp()
+        for title, authors, tags, publisher, edition, series in (
+                ("The Hobbit", "J.R.R. Tolkien", "fantasy, gift", "HarperCollins", "", ""),
+                ("The Shining", "Stephen King", "horror", "Anchor", "", ""),
+                ("A Storm of Swords", "George R.R. Martin", "fantasy", "Bantam", "", "A Song of Ice and Fire"),
+                ("Emma", "Jane Austen", "classic, romance", "Penguin Classics", "Signed by the translator", "")):
+            db.create_book({"title": title, "authors": authors, "tags": tags, "publisher": publisher,
+                            "edition": edition, "series": series})
+
+    def test_not_a_book_called_that(self):
+        for q in ("the gift", "the king", "the martian", "the penguin", "the translator", "a classic", "gift",
+                  "signed", "classic romance"):
+            self.assertEqual(self.titles(q), [], q)
+        self.assertEqual([b["title"] for b in db.search_elsewhere("the gift")], ["The Hobbit"])
+        self.assertEqual([b["title"] for b in db.search_elsewhere("signed")], ["Emma"])
+
+    def test_title_series_or_author(self):
+        for q, title in (("king", "The Shining"), ("stephen king", "The Shining"), ("by stephen king", "The Shining"),
+                         ("the shining king", "The Shining"), ("emma signed", "Emma"), ("hobbit harpercollins", "The Hobbit"),
+                         ("song of ice", "A Storm of Swords"), ("the hob", "The Hobbit"), ("austen emma penguin", "Emma")):
+            self.assertEqual(self.titles(q), [title], q)
+
+    def test_a_near_match_is_marked_as_one(self):
+        def close(q):
+            return [(b["title"], b["close"]) for b in db.search(q)]
+        self.assertEqual(close("hobit"), [("The Hobbit", True)])
+        self.assertEqual(close("tolkein"), [("The Hobbit", True)])
+        self.assertEqual(close("martian"), [("A Storm of Swords", True)])
+        for q in ("hobbit", "the hobbit by tolkien", "thehobbit", "J. R. R. Tolkien"):
+            self.assertEqual(close(q), [("The Hobbit", False)], q)
+
+
 class PagingTests(LibraryCase):
     def test_pages_add_up_to_every_book_once(self):
         ids = {db.create_book({"title": "Same", "authors": "Same"})["id"] for _ in range(7)}
@@ -199,8 +236,8 @@ class NotesTests(LibraryCase):
         self.assertEqual(self.titles("brave new world"), [])
 
     def test_notes_can_still_be_searched(self):
-        self.assertEqual([b["title"] for b in db.search_notes("brave new world")], ["1984"])
-        self.assertEqual(db.search_notes("george orwell"), [])
+        self.assertEqual([b["title"] for b in db.search_elsewhere("brave new world")], ["1984"])
+        self.assertEqual(db.search_elsewhere("huxley"), [])
 
 
 if __name__ == "__main__":

@@ -210,16 +210,21 @@ function renderSearch() {
     if (!q) return showHome(results).catch((e) => { results.innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
     try {
       const books = await api(`/api/search?q=${encodeURIComponent(q)}&limit=100`);
-      const noted = books.length ? [] : await api(`/api/search?notes=true&q=${encodeURIComponent(q)}`);
+      const others = books.length ? [] : await api(`/api/search?elsewhere=true&q=${encodeURIComponent(q)}`);
+      const lookUp = `<a class="btn block" href="#/add?q=${encodeURIComponent(q)}">Look it up &amp; add it</a>`;
       if (input.value.trim() !== q) return; // a newer search is in flight
-      results.innerHTML = books.length
+      results.innerHTML = books.length && books[0].close
+        ? `<div class="verdict maybe"><span class="mark">?</span><div>Did you mean ${books.length === 1 ? 'this one' : 'one of these'}?
+             <div class="sub">Nothing here is called exactly “${esc(q)}”</div></div></div>
+           <div class="list" style="margin-bottom:12px">${books.map(bookItem).join('')}</div>${lookUp}`
+        : books.length
         ? `<div class="verdict own"><span class="mark">✓</span><div>You own ${books.length === 1 ? 'this' : `${books.length}${books.length === 100 ? '+' : ''} matches`}
              <div class="sub">${books.length === 1 ? esc(books[0].owner ? `Owner: ${books[0].owner}` : 'In your library') : 'Tap one for details'}</div></div></div>
            <div class="list">${books.map(bookItem).join('')}</div>`
         : `<div class="verdict none"><span class="mark">✗</span><div>Not in your library
              <div class="sub">No title, author or ISBN matches “${esc(q)}”</div></div></div>
-           <a class="btn block" href="#/add?q=${encodeURIComponent(q)}">Look it up &amp; add it</a>
-           ${noted.length ? `<h2>Mentioned in your notes</h2><div class="list">${noted.map(bookItem).join('')}</div>` : ''}`;
+           ${lookUp}
+           ${others.length ? `<h2>Found in other details</h2><div class="list">${others.map(bookItem).join('')}</div>` : ''}`;
     } catch (e) {
       results.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     }

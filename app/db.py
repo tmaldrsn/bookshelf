@@ -86,6 +86,11 @@ def connect():
 
 # ---------- ISBN helpers ----------
 
+# The ISBN-13 decides which edition a record is. The ISBN-10 only counts without one: records autofilled from
+# Open Library can carry the ISBN-10 of a different edition. Takes (isbn13, isbn10).
+SAME_ISBN = "(isbn13 != '' AND isbn13 = ?) OR (isbn13 = '' AND isbn10 != '' AND isbn10 = ?)"
+
+
 def clean_isbn(value: str | None) -> str:
     return re.sub(r"[^0-9Xx]", "", value or "").upper()
 
@@ -280,10 +285,11 @@ def search(q: str, limit: int = 25) -> list[dict]:
         if len(digits) in (10, 13) and re.fullmatch(r"[0-9Xx\-\s]+", q):
             i13, i10 = normalize_isbns(digits, None)
             rows = conn.execute(
-                "SELECT * FROM books WHERE (isbn13 != '' AND isbn13 = ?) OR (isbn10 != '' AND isbn10 = ?)",
+                f"SELECT * FROM books WHERE {SAME_ISBN}",
                 (i13, i10),
             ).fetchall()
-            if rows:
+            # A complete ISBN is one exact edition: don't fall through to a near match.
+            if rows or valid_isbn(digits):
                 return [row_to_dict(r) for r in rows]
 
         tokens = re.findall(r"\w+", q.lower())
@@ -339,7 +345,7 @@ def find_existing(title: str, authors: str = "", isbn13: str = "", isbn10: str =
     with connect() as conn:
         if i13 or i10:
             rows = conn.execute(
-                "SELECT * FROM books WHERE (isbn13 != '' AND isbn13 = ?) OR (isbn10 != '' AND isbn10 = ?)",
+                f"SELECT * FROM books WHERE {SAME_ISBN}",
                 (i13, i10),
             ).fetchall()
             if rows:
@@ -377,7 +383,7 @@ def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str) -> dict:
     if i13 or i10:
         with connect() as conn:
             exact = [row_to_dict(r) for r in conn.execute(
-                "SELECT * FROM books WHERE (isbn13 != '' AND isbn13 = ?) OR (isbn10 != '' AND isbn10 = ?)",
+                f"SELECT * FROM books WHERE {SAME_ISBN}",
                 (i13, i10))]
     seen = {b["id"] for b in exact}
     candidates, others = [], []

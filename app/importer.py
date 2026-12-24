@@ -45,7 +45,7 @@ def _dupes(row: dict) -> list[dict]:
     if found and row.get("isbn13"):
         # A different ISBN means a different edition you also own, so only an ISBN match is a duplicate.
         i13, i10 = db.normalize_isbns(row.get("isbn13", ""), row.get("isbn10", ""))
-        found = [d for d in found if (i13 and d["isbn13"] == i13) or (i10 and d["isbn10"] == i10)]
+        found = [d for d in found if (i13 and d["isbn13"] == i13) or (i10 and not d["isbn13"] and d["isbn10"] == i10)]
     return found
 
 

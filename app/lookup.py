@@ -70,6 +70,9 @@ def _from_openlibrary(doc: dict, prefer_isbn: str = "") -> dict:
     isbns = doc.get("isbn", []) or []
     i13 = prefer_isbn if len(prefer_isbn) == 13 else next((i for i in isbns if len(i) == 13), "")
     i10 = prefer_isbn if len(prefer_isbn) == 10 else next((i for i in isbns if len(i) == 10), "")
+    # A work lists the ISBNs of all its editions: derive the ISBN-10 so both numbers mean the same one.
+    if i13:
+        i13, i10 = db.normalize_isbns(i13, None)
     cover = f"https://covers.openlibrary.org/b/id/{doc['cover_i']}-L.jpg" if doc.get("cover_i") else ""
     return {
         "title": doc.get("title", ""),

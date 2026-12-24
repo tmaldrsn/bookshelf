@@ -21,6 +21,8 @@ class TitleTests(unittest.TestCase):
             ("Cien años de soledad", "Cien Anos de Soledad"), ("Saga, Vol. 1", "Saga (Volume 1)"),
             ("Eats, Shoots & Leaves", "Eats Shoots and Leaves"), ("Spider-Man: Blue", "Spiderman: Blue"),
             ("Dune: Deluxe Edition", "Dune (Deluxe Edition)"), ("1984", "1984"), ("???", "???"),
+            ("The Girl with the Dragon Tattoo (Millennium #1)", "The Girl with the Dragon Tattoo"),
+            ("The Final Empire (Mistborn, #1)", "The Final Empire"),
         ])
 
     def test_another_edition_or_a_typo(self):
@@ -33,6 +35,7 @@ class TitleTests(unittest.TestCase):
         self.check(db.MAYBE, [
             ("Mistborn: The Final Empire", "The Final Empire"), ("The Hobbit", "The Hobbit, or There and Back Again"),
             ("Dune", "Dune (Dune Chronicles, Book 1)"), ("Poems", "Poems: New Year"), ("Mistborn", "Mistborn: The Well of Ascension"),
+            ("Saga (Saga, #2)", "Saga"), ("The Sandman (Vol #2)", "The Sandman"),
         ])
 
     def test_another_book(self):
@@ -41,7 +44,8 @@ class TitleTests(unittest.TestCase):
             ("The Sandman (Volume 1)", "The Sandman (Volume 2)"), ("Attack on Titan 1", "Attack on Titan 12"),
             ("The Lord of the Rings - The Two Towers", "The Lord of the Rings - The Fellowship of the Ring"),
             ("National Geographic Traveler: France", "National Geographic Traveler: Greece"), ("Henry IV", "Henry V"),
-            ("Saga: Volume One", "Saga: Volume Two"), ("Foundation", "Foundation and Empire"), ("???", "!!!"),
+            ("Saga: Volume One", "Saga: Volume Two"), ("Saga (Saga, #1)", "Saga (Saga, #2)"),
+            ("Sandman (Vol #1)", "Sandman (Vol #2)"), ("Saga (Image Comics, #1)", "Saga (Image Comics, #2)"), ("Foundation", "Foundation and Empire"), ("???", "!!!"),
             ("Harry Potter and the Chamber of Secrets", "Harry Potter and the Goblet of Fire"), ("1984", "1985"),
         ])
 
@@ -97,6 +101,25 @@ class LibraryTests(LibraryCase):
         self.assertEqual((s := self.import_(*rows))["added"], 8)
         self.assertEqual(s["warnings"], [])
         self.assertEqual(self.import_(*rows)["added"], 0)
+
+    def test_the_subtitle_can_be_what_tells_books_apart(self):
+        rows = [{"title": t, "subtitle": s, "authors": "A. Author"} for t, s in (
+            ("Mistborn", "The Final Empire"), ("Mistborn", "The Well of Ascension"),
+            ("Star Wars", "Heir to the Empire"), ("Star Wars", "Dark Force Rising"))]
+        self.assertEqual(self.import_(*rows)["added"], 4)
+        self.assertEqual(self.import_(*rows)["added"], 0)
+        again = self.import_({"title": "Mistborn: The Final Empire", "authors": "A. Author"})
+        self.assertEqual((again["added"], again["skipped_titles"]), (0, ["Mistborn: The Final Empire — A. Author"]))
+        hit = db.match_for_scan("Mistborn", "A. Author", "9780765316882", "", "The Hero of Ages")
+        self.assertEqual([b["subtitle"] for b in hit["candidates"]], [])
+        hit = db.match_for_scan("Mistborn", "A. Author", "9780765316882", "", "The Well of Ascension")
+        self.assertEqual([b["subtitle"] for b in hit["candidates"]], ["The Well of Ascension"])
+
+    def test_a_missing_subtitle_does_not_make_another_book(self):
+        self.import_({"title": "Educated: A Memoir", "authors": "Westover"}, {"title": "Sapiens", "authors": "Harari"})
+        stats = self.import_({"title": "Educated", "subtitle": "A Memoir", "authors": "Westover"},
+                             {"title": "Sapiens", "subtitle": "A Brief History of Humankind", "authors": "Harari"})
+        self.assertEqual(stats["added"], 0)
 
     def test_import_keeps_same_titles_with_another_number(self):
         rows = [{"title": "Naruto", "series_number": str(n)} for n in (1, 2, 3)]

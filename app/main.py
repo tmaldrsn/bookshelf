@@ -180,7 +180,7 @@ async def by_isbn(isbn: str):
     book.setdefault("categories", [])
     # Without a title, books that have no ISBN yet can't be compared: the app has to know how many that are.
     return {"book": book, "found": bool(meta), "online": online, "unscanned": db.count_missing_isbn(),
-            **db.match_for_scan(book["title"], book["authors"], i13, i10)}
+            **db.match_for_scan(book["title"], book["authors"], i13, i10, book.get("subtitle", ""))}
 
 
 class ApplyIsbn(BaseModel):

@@ -449,6 +449,9 @@ EDITION_WORDS = set(
     " updated complete uncut unabridged abridged signed exclusive hardcover hardback paperback movie film tie novel"
     " classic classics international".split())
 EDITION_FILLERS = set("s of and in with new tv year years".split())
+VOLUME_WORDS = {"volume", "vol", "book", "bk", "number", "no", "part"}
+# "(Millennium #1)" at the end of a title, the way Goodreads and Open Library name the series.
+SERIES_SUFFIX = re.compile(r"(.*\w.*?)\s*\(([^()]*?)[,;:]?\s*#\s*(\d+(?:\.\d+)?)\)\s*")
 NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "phd", "md"}
 NAME_PARTICLES = {"le", "la", "de", "du", "di", "da", "van", "von", "der", "den", "mac", "mc", "o", "st", "al", "el"}
 
@@ -460,18 +463,24 @@ def _fold(text: str) -> str:
 
 
 @lru_cache(maxsize=20_000)
-def _title_key(title: str) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...], frozenset[str]]:
-    """All words of a title, its parts without the ones about the edition, and the numbers in those parts."""
+def _title_key(title: str) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...], frozenset[str], frozenset[str]]:
+    """All words of a title, its parts without the ones about the edition, the numbers in those parts, and the number
+    from a series suffix."""
+    text, series_number = _fold(title), frozenset()
+    if m := SERIES_SUFFIX.fullmatch(text):
+        series = set(re.findall(r"\w+", m[2])) - VOLUME_WORDS - ARTICLES
+        if series and series != set(re.findall(r"\w+", m[1])) - ARTICLES:  # in "Saga (Saga, #2)" it's all there is
+            text, series_number = m[1], frozenset(_numbers(m[3]))
     parts = []
-    for part in re.split(r"[:;,()\[\]–—]|\s-\s", _fold(title)):
+    for part in re.split(r"[:;,()\[\]–—]|\s-\s", text):
         part = re.sub(r"\b(?:volume|vol|book|bk|number|no|part)\b[.\s#]*(?=\d)", "", part)
         if words := tuple(w for w in re.findall(r"\w+", part) if w not in ARTICLES):
             parts.append(words)
-    parts = parts or [(_fold(title).strip(),)]
+    parts = parts or [(text.strip(),)]
     book = [p for p in parts if not (EDITION_WORDS & set(p) and all(
         w in EDITION_WORDS | EDITION_FILLERS or re.fullmatch(r"\d+(?:st|nd|rd|th)?", w) for w in p))] or parts
     return (tuple(w for p in parts for w in p), tuple(book),
-            frozenset(_numbers(" ".join(w for p in book for w in p))))
+            frozenset(_numbers(" ".join(w for p in book for w in p))), series_number)
 
 
 @lru_cache(maxsize=20_000)
@@ -496,8 +505,10 @@ def _alike(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
 
 def same_title(a: str, b: str) -> int:
     """SAME, EDITION (the same book, perhaps another edition), MAYBE (one title says more than the other) or OTHER."""
-    words_a, parts_a, numbers_a = _title_key(a)
-    words_b, parts_b, numbers_b = _title_key(b)
+    words_a, parts_a, numbers_a, series_a = _title_key(a)
+    words_b, parts_b, numbers_b, series_b = _title_key(b)
+    if series_a and series_b and series_a != series_b:
+        return OTHER
     if "".join(words_a) == "".join(words_b):
         return SAME
     if numbers_a and numbers_b and numbers_a != numbers_b:
@@ -508,7 +519,15 @@ def same_title(a: str, b: str) -> int:
     return EDITION if len(small) == len(large) and numbers_a == numbers_b else MAYBE
 
 
-def similar_books(title: str, authors: str = "", series_number: str = "",
+def _same_book(title_a: str, subtitle_a: str, title_b: str, subtitle_b: str) -> int:
+    level = same_title(f"{title_a}: {subtitle_a}" if subtitle_a else title_a,
+                       f"{title_b}: {subtitle_b}" if subtitle_b else title_b)
+    if subtitle_a and subtitle_b:
+        return level  # "Star Wars" twice, only the subtitle tells them apart
+    return max(level, same_title(title_a, title_b))
+
+
+def similar_books(title: str, authors: str = "", series_number: str = "", subtitle: str = "",
                   any_author: bool = False) -> list[tuple[int, dict]]:
     """Books in the library with this title or one like it, each with how sure that is. The closest first.
     With any_author, the same title by someone else is a MAYBE: online records can name an editor or translator."""
@@ -524,7 +543,7 @@ def similar_books(title: str, authors: str = "", series_number: str = "",
                 continue
             if number and r["series_number"] and _numbers(r["series_number"]) != number:
                 continue
-            level = same_title(title, r["title"])
+            level = _same_book(title, subtitle, r["title"], r["subtitle"])
             if not same_author:
                 level = MAYBE if level >= EDITION else OTHER
             if level:
@@ -533,7 +552,7 @@ def similar_books(title: str, authors: str = "", series_number: str = "",
 
 
 def find_existing(title: str, authors: str = "", isbn13: str = "", isbn10: str = "",
-                  series_number: str = "") -> list[dict]:
+                  series_number: str = "", subtitle: str = "") -> list[dict]:
     """Books already in the library that are this one: the same ISBN, else the same title and author."""
     i13, i10 = normalize_isbns(isbn13, isbn10)
     if i13 or i10:
@@ -541,10 +560,10 @@ def find_existing(title: str, authors: str = "", isbn13: str = "", isbn10: str =
             rows = conn.execute(f"SELECT * FROM books WHERE {SAME_ISBN}", (i13, i10)).fetchall()
         if rows:
             return [row_to_dict(r) for r in rows]
-    return [b for level, b in similar_books(title, authors, series_number) if level == SAME]
+    return [b for level, b in similar_books(title, authors, series_number, subtitle) if level == SAME]
 
 
-def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str) -> dict:
+def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str, subtitle: str = "") -> dict:
     """Sort what's in the library into: same ISBN, books lacking an ISBN that could be it, other editions of it,
     and other books with a similar title."""
     i13, i10 = normalize_isbns(isbn13, isbn10)
@@ -554,7 +573,7 @@ def match_for_scan(title: str, authors: str, isbn13: str, isbn10: str) -> dict:
             exact = [row_to_dict(r) for r in conn.execute(f"SELECT * FROM books WHERE {SAME_ISBN}", (i13, i10))]
     seen = {b["id"] for b in exact}
     out = {"exact": exact, "candidates": [], "other_editions": [], "similar": []}
-    for level, b in similar_books(title, authors, any_author=True):
+    for level, b in similar_books(title, authors, subtitle=subtitle, any_author=True):
         if b["id"] not in seen:
             kind = "candidates" if not (b["isbn13"] or b["isbn10"]) else "other_editions" if level > MAYBE else "similar"
             out[kind].append(b)

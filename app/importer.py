@@ -43,7 +43,7 @@ TEXT_FIELDS = [f for f in db.FIELDS if f not in ("page_count", "tags", "copies",
 
 def _dupes(row: dict) -> list[dict]:
     found = db.find_existing(row["title"], row.get("authors", ""), row.get("isbn13", ""), row.get("isbn10", ""),
-                             row.get("series_number", ""))
+                             row.get("series_number", ""), row.get("subtitle", ""))
     if found and row.get("isbn13"):
         # A different ISBN means a different edition you also own. A record without one is the same book, not scanned yet.
         i13, i10 = db.normalize_isbns(row.get("isbn13", ""), row.get("isbn10", ""))
@@ -54,7 +54,8 @@ def _dupes(row: dict) -> list[dict]:
 
 def _unsure(row: dict) -> str:
     """A note about a book that is kept, though the library has one that could be the same. '' if there is none."""
-    for _, b in db.similar_books(row["title"], row.get("authors", ""), row.get("series_number", ""), any_author=True):
+    for _, b in db.similar_books(row["title"], row.get("authors", ""), row.get("series_number", ""),
+                                 row.get("subtitle", ""), any_author=True):
         if not (row.get("isbn13") and b["isbn13"]):  # two ISBNs settle it
             by = f" by {b['authors']}" if b["authors"] else ""
             return f"{row['title']}: kept next to “{b['title']}”{by}, which could be the same book"
@@ -228,7 +229,7 @@ async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
             continue
         row.setdefault("owner", owner) if owner else None
         row.setdefault("location", location) if location else None
-        label = f"{row['title']}" + (f" — {row['authors']}" if row.get("authors") else "")
+        label = row["title"] + (f": {row['subtitle']}" if row.get("subtitle") else "") + (f" — {row['authors']}" if row.get("authors") else "")
 
         if warning := _drop_damaged_isbns(row):
             print(f"  ! {warning}")

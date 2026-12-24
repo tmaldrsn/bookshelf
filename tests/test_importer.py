@@ -30,5 +30,13 @@ class IsbnTests(LibraryCase):
         self.assertEqual({b["isbn13"] for b in db.list_books()}, {"9780141439587", "9780553380163"})
 
 
+class EncodingTests(unittest.TestCase):
+    def test_accents_survive_every_way_excel_saves(self):
+        text = "title,authors\nCafé Müller,José\n"
+        for enc in ("utf-8", "utf-8-sig", "cp1252", "utf-16"):
+            rows = importer.parse_rows(importer.decode(text.encode(enc)), False)
+            self.assertEqual(rows, [{"title": "Café Müller", "authors": "José"}], enc)
+
+
 if __name__ == "__main__":
     unittest.main()

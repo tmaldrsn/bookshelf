@@ -229,7 +229,7 @@ async def import_books(file: UploadFile = File(...), dry_run: bool = Form(True),
     if len(data) > MAX_UPLOAD:
         raise HTTPException(413, "File too large (25 MB max)")
     try:
-        rows = importer.parse_rows(data.decode("utf-8", errors="replace"),
+        rows = importer.parse_rows(importer.decode(data),
                                    (file.filename or "").lower().endswith(".json"))
     except ValueError as e:
         raise HTTPException(400, f"Could not read file: {e}") from e

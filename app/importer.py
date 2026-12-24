@@ -49,6 +49,16 @@ def _dupes(row: dict) -> list[dict]:
     return found
 
 
+def decode(data: bytes) -> str:
+    """Text of an import file. Excel's plain "CSV" on Windows is cp1252, its "Unicode Text" UTF-16."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
 def parse_rows(text: str, is_json: bool) -> list[dict]:
     if is_json:
         data = json.loads(text.lstrip("\ufeff"))
@@ -61,7 +71,7 @@ def parse_rows(text: str, is_json: bool) -> list[dict]:
 
 
 def load_rows(path: Path) -> list[dict]:
-    return parse_rows(path.read_text(encoding="utf-8-sig"), path.suffix.lower() == ".json")
+    return parse_rows(decode(path.read_bytes()), path.suffix.lower() == ".json")
 
 
 def normalize_row(raw: dict) -> dict:

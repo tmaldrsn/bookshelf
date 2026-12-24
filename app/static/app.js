@@ -867,9 +867,16 @@ function showScanResult(result, data, resume, target) {
           <div class="list">${bookItem(c)}</div>
           <button class="btn primary block" data-apply="${c.id}" style="margin-top:10px">Yes, update “${esc(c.title.length > 28 ? c.title.slice(0, 26) + '…' : c.title)}”</button>
         </div>`).join('')}`;
+  } else if (!data.found && data.unscanned) {
+    // No title to go by, and there are books it could be: a "no" would be a guess.
+    html += `<div class="verdict maybe"><span class="mark">?</span><div>Can't tell from the barcode
+        <div class="sub">${data.online ? `Nobody online knows ${esc(b.isbn13)}` : "Google Books and Open Library can't be reached"}, so there is no title
+          to compare, and ${data.unscanned === 1 ? '1 of your books has' : `${data.unscanned} of your books have`} no ISBN yet.</div></div></div>
+      <a class="btn primary block" href="#/" style="margin-bottom:10px">Search for the title instead</a>`;
   } else {
     html += `<div class="verdict none"><span class="mark">✗</span><div>Not in your library
-        <div class="sub">${data.found ? 'Add it if you buy it' : `No online match for ${esc(b.isbn13)}`}</div></div></div>`;
+        <div class="sub">${data.found ? 'Add it if you buy it' : data.online ? `No online match for ${esc(b.isbn13)}`
+          : "Its title can't be looked up right now, so you might own another edition"}</div></div></div>`;
     if (data.found) html += bookCard;
   }
   if (data.other_editions.length) {
@@ -888,7 +895,7 @@ function showScanResult(result, data, resume, target) {
             <input type="text" id="s_tags" value="${esc(((b.categories || [])[0] || '').toLowerCase())}" placeholder="fantasy, gift"></div>
         </div>
         <button class="btn ${candidates.length ? '' : 'primary'} block big" id="addScanned">Add as a new book</button>`
-      : `<button class="btn primary block" id="manual">Enter details by hand</button>`;
+      : `<button class="btn ${data.unscanned ? '' : 'primary'} block" id="manual">Enter details by hand</button>`;
     html += candidates.length && !target
       ? `<details style="margin-top:6px"><summary class="small muted" style="cursor:pointer;padding:6px 0">None of these: it's a different book</summary>${form}</details>`
       : (candidates.length ? '' : form);
@@ -902,7 +909,8 @@ function showScanResult(result, data, resume, target) {
     btn.disabled = true;
     try {
       const updated = await api(`/api/books/${id}/apply-isbn`, { json: { isbn: b.isbn13 } });
-      toast(`Updated “${updated.title}”`);
+      toast(updated.details_found ? `Updated “${updated.title}”`
+        : `Saved the ISBN of “${updated.title}”. Its details weren't found online`);
       if (here !== visit) return;
       if (target) location.hash = `#/book/${updated.id}`;   // came from a record: go back to it
       else resume();                                         // batch mode: keep scanning

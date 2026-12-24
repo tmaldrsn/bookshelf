@@ -171,10 +171,16 @@ async def by_isbn(isbn: str):
     if not db.valid_isbn(clean):
         raise HTTPException(422, "That doesn't look like a valid ISBN")
     i13, i10 = db.normalize_isbns(clean, None)
-    meta = await lookup.lookup_isbn(clean)
+    online = True
+    try:
+        meta = await lookup.lookup_isbn(clean)
+    except lookup.Unavailable:
+        meta, online = None, False
     book = meta or {"title": "", "authors": "", "isbn13": i13, "isbn10": i10, "cover_url": "", "source": ""}
     book.setdefault("categories", [])
-    return {"book": book, "found": bool(meta), **db.match_for_scan(book["title"], book["authors"], i13, i10)}
+    # Without a title, books that have no ISBN yet can't be compared: the app has to know how many that are.
+    return {"book": book, "found": bool(meta), "online": online, "unscanned": db.count_missing_isbn(),
+            **db.match_for_scan(book["title"], book["authors"], i13, i10)}
 
 
 class ApplyIsbn(BaseModel):
@@ -197,7 +203,10 @@ async def apply_isbn(book_id: int, body: ApplyIsbn):
     if not db.valid_isbn(clean):
         raise HTTPException(422, "That doesn't look like a valid ISBN")
     i13, i10 = db.normalize_isbns(clean, None)
-    meta = await lookup.lookup_isbn(clean) or {}
+    try:
+        meta = await lookup.lookup_isbn(clean) or {}
+    except lookup.Unavailable:
+        meta = {}  # the ISBN itself is worth keeping
     changes: dict = {"isbn13": i13, "isbn10": i10}
     for k in EDITION_FIELDS[2:]:
         if meta.get(k):
@@ -209,7 +218,7 @@ async def apply_isbn(book_id: int, body: ApplyIsbn):
     has_own_cover = existing.get("cover_file") and not existing.get("cover_url")
     if meta.get("cover_url") and not has_own_cover:
         changes["cover_url"] = meta["cover_url"]
-    return db.update_book(book_id, await _with_cover(changes, existing))
+    return {**db.update_book(book_id, await _with_cover(changes, existing)), "details_found": bool(meta)}
 
 
 @app.get("/api/lookup")
@@ -217,7 +226,10 @@ async def lookup_books(q: str):
     q = q.strip()
     if not q:
         return []
-    return await lookup.lookup_query(q)
+    try:
+        return await lookup.lookup_query(q)
+    except lookup.Unavailable as e:
+        raise HTTPException(503, f"{e}. Fill in the form by hand, or try again later.") from e
 
 
 # ---------- import ----------
@@ -237,7 +249,10 @@ async def import_books(file: UploadFile = File(...), dry_run: bool = Form(True),
         raise HTTPException(400, "No rows found. CSV needs a header row with at least a title column.")
     if not any(r.get("title") for r in rows):
         raise HTTPException(400, "No title column found.")
-    stats = await importer.import_rows(rows, enrich=enrich, dry_run=dry_run, owner=owner.strip())
+    try:
+        stats = await importer.import_rows(rows, enrich=enrich, dry_run=dry_run, owner=owner.strip())
+    except lookup.Unavailable as e:
+        raise HTTPException(503, f"{e}. Import the same file again later to continue.") from e
     return {"rows": len(rows), "dry_run": dry_run, **stats}
 
 

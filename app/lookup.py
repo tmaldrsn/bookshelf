@@ -18,6 +18,13 @@ HEADERS = {"User-Agent": "bookshelf-home-library/1.0"}
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
 
+class Unavailable(Exception):
+    """Neither Google Books nor Open Library could be asked. That is not the same as: nothing found."""
+
+    def __init__(self) -> None:
+        super().__init__("Google Books and Open Library can't be reached right now")
+
+
 def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=TIMEOUT, headers=HEADERS, follow_redirects=True)
 
@@ -48,7 +55,8 @@ def _from_google(item: dict) -> dict:
     }
 
 
-async def google_search(client: httpx.AsyncClient, query: str, limit: int = 5) -> list[dict]:
+async def google_search(client: httpx.AsyncClient, query: str, limit: int = 5) -> list[dict] | None:
+    """Matches, or None if the service didn't answer."""
     params = {"q": query, "maxResults": limit, "printType": "books"}
     if GOOGLE_KEY:
         params["key"] = GOOGLE_KEY
@@ -57,7 +65,7 @@ async def google_search(client: httpx.AsyncClient, query: str, limit: int = 5) -
         r.raise_for_status()
         return [_from_google(i) for i in r.json().get("items", [])]
     except (httpx.HTTPError, ValueError):
-        return []
+        return None
 
 
 # ---------- Open Library ----------
@@ -91,7 +99,8 @@ def _from_openlibrary(doc: dict, prefer_isbn: str = "") -> dict:
 
 
 async def openlibrary_search(client: httpx.AsyncClient, *, title: str = "", author: str = "",
-                             isbn: str = "", q: str = "", limit: int = 5) -> list[dict]:
+                             isbn: str = "", q: str = "", limit: int = 5) -> list[dict] | None:
+    """Matches, or None if the service didn't answer."""
     params: dict = {"limit": limit, "fields": OL_FIELDS}
     if isbn:
         params["isbn"] = isbn
@@ -106,7 +115,7 @@ async def openlibrary_search(client: httpx.AsyncClient, *, title: str = "", auth
         r.raise_for_status()
         return [_from_openlibrary(d, isbn) for d in r.json().get("docs", [])]
     except (httpx.HTTPError, ValueError):
-        return []
+        return None
 
 
 # ---------- combined lookups ----------
@@ -161,6 +170,8 @@ async def lookup_isbn(isbn: str) -> dict | None:
             openlibrary_search(client, isbn=isbn, limit=1),
             openlibrary_edition(client, isbn),
         )
+    if g is None and o is None and ed is None:
+        raise Unavailable
     # Google Books is edition-accurate; else prefer the exact Open Library edition over the work-level search hit.
     best = g[0] if g else None
     if not best:
@@ -182,9 +193,12 @@ async def lookup_title(title: str, author: str = "", limit: int = 5) -> list[dic
             google_search(client, query, limit),
             openlibrary_search(client, title=title, author=author, limit=limit),
         )
+        if g is None and o is None:
+            raise Unavailable
         if not g and not o and author:
             # Spine text can mangle author names; retry with the title only.
             g = await google_search(client, f'intitle:"{title}"', limit)
+    g, o = g or [], o or []
     results = []
     for item in g:
         twin = next((x for x in o if _title_close(x["title"], item["title"])), None)
@@ -204,8 +218,10 @@ async def lookup_query(q: str, limit: int = 8) -> list[dict]:
         return [hit] if hit else []
     async with _client() as client:
         g, o = await asyncio.gather(google_search(client, q, limit), openlibrary_search(client, q=q, limit=limit))
-    results = list(g)
-    for item in o:
+    if g is None and o is None:
+        raise Unavailable
+    results = list(g or [])
+    for item in o or []:
         if not any(_title_close(item["title"], r["title"]) for r in results):
             results.append(item)
     return results[:limit]

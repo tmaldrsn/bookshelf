@@ -152,6 +152,9 @@ def _surname(authors: str) -> str:
     return words[-1] if words else ""
 
 
+RETRY_SECONDS = 3
+
+
 FULL_KEYS = ("title", "subtitle", "authors", "isbn13", "isbn10", "publisher",
              "published_year", "page_count", "description", "cover_url")
 
@@ -224,7 +227,12 @@ async def _import_rows(rows: list[dict], *, enrich: bool, dry_run: bool,
         note = ""
         if enrich:
             async with sem:
-                fill, note, conf = await _enrich(row, full)
+                try:
+                    fill, note, conf = await _enrich(row, full)
+                except lookup.Unavailable:
+                    # Once more, then stop: a book added bare now is skipped as a duplicate next time.
+                    await asyncio.sleep(RETRY_SECONDS)
+                    fill, note, conf = await _enrich(row, full)
             if full or conf != "none":
                 row["tags"] = [*row.get("tags", []), f"match:{conf}"]
             for k, v in fill.items():
@@ -266,8 +274,13 @@ def main(argv: list[str] | None = None) -> int:
     db.init()
     rows = load_rows(args.file)
     print(f"Read {len(rows)} rows from {args.file}" + (" (dry run)" if args.dry_run else ""))
-    stats = asyncio.run(import_rows(rows, enrich=args.enrich or args.full, dry_run=args.dry_run,
-                                    owner=args.owner, location=args.location, full=args.full))
+    try:
+        stats = asyncio.run(import_rows(rows, enrich=args.enrich or args.full, dry_run=args.dry_run,
+                                        owner=args.owner, location=args.location, full=args.full))
+    except lookup.Unavailable as e:
+        print(f"\nStopped: {e}. What is listed above is done. Run the same command again to continue,"
+              " or leave out --enrich to import without online details.", file=sys.stderr)
+        return 1
     print(f"\nAdded {stats['added']}, skipped {stats['skipped']} duplicates"
           + (f", enriched {stats['enriched']}, no online match for {stats['unmatched']}" if args.enrich else ""))
     return 0

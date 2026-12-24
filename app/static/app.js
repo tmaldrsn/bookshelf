@@ -33,7 +33,10 @@ async function api(path, opts = {}) {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(opts.json);
   }
-  const res = await fetch(path, init);
+  let res;
+  try { res = await fetch(path, init); } catch {
+    throw new Error("Can't reach your library. Check your connection and try again.");
+  }
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
@@ -152,7 +155,9 @@ function route() {
     if (m) {
       $$('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
       window.scrollTo(0, 0);
-      fn(m, params);
+      Promise.resolve(fn(m, params)).catch((e) => {
+        view.innerHTML = `<a class="back" href="#/library">‹ Library</a><p class="muted">${esc(e.message)}</p>`;
+      });
       return;
     }
   }
@@ -184,7 +189,7 @@ function renderSearch() {
     const q = input.value.trim();
     state.q = input.value;
     clear.classList.toggle('hidden', !q);
-    if (!q) return showHome(results);
+    if (!q) return showHome(results).catch((e) => { results.innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
     try {
       const books = await api(`/api/search?q=${encodeURIComponent(q)}&limit=100`);
       const noted = books.length ? [] : await api(`/api/search?notes=true&q=${encodeURIComponent(q)}`);
@@ -257,7 +262,8 @@ async function renderLibrary(_m, params) {
 
   const PAGE = 500;
   let loads = 0;
-  const load = async () => {
+  const load = () => fetchBooks().catch((e) => { $('#grid').innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
+  const fetchBooks = async () => {
     const qs = new URLSearchParams({ owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read });
     const mine = ++loads;
     const books = [];

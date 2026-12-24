@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile  # noqa: E402
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile  # noqa: E402
 from fastapi.responses import FileResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, field_validator  # noqa: E402
@@ -106,12 +106,31 @@ def list_books(owner: str = "", tag: str = "", location: str = "", sort: str = "
     return db.list_books(owner, tag, location, sort, min(limit, 2000), offset, missing_isbn, read)
 
 
+_adding: dict[str, asyncio.Task] = {}  # the latest additions by Idempotency-Key
+
+
 @app.post("/api/books", status_code=201)
-async def create_book(book: BookIn):
+async def create_book(book: BookIn, idempotency_key: str = Header("")):
+    """With an Idempotency-Key, trying again after a lost answer returns the book that was already added."""
     data = book.model_dump(exclude_none=True)
     if not data.get("title"):
         raise HTTPException(422, "Title is required")
-    return db.create_book(await _with_cover(data))
+
+    async def add() -> dict:
+        return db.create_book(await _with_cover(data))
+
+    if not idempotency_key:
+        return await add()
+    task = _adding.get(idempotency_key)
+    if task is None:
+        task = _adding[idempotency_key] = asyncio.create_task(add())
+        while len(_adding) > 100:
+            _adding.pop(next(iter(_adding)))
+    try:
+        return await asyncio.shield(task)
+    except Exception:
+        _adding.pop(idempotency_key, None)  # nothing was added, so the next try is a new one
+        raise
 
 
 @app.post("/api/books/bulk", status_code=201)

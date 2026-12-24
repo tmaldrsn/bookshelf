@@ -30,7 +30,7 @@ async function api(path, opts = {}) {
   const init = { ...opts };
   if (opts.json !== undefined) {
     init.method = init.method || 'POST';
-    init.headers = { 'Content-Type': 'application/json' };
+    init.headers = { 'Content-Type': 'application/json', ...opts.headers };
     init.body = JSON.stringify(opts.json);
   }
   let res;
@@ -44,6 +44,18 @@ async function api(path, opts = {}) {
     throw new Error(typeof detail === 'string' ? detail : `Request failed (${res.status})`);
   }
   return data;
+}
+
+// The last book sent without getting an answer. It may have been added all the same.
+let unanswered = { body: '', key: '' };
+
+/** Add a book. Trying again with the same details after a lost answer doesn't add it twice. */
+async function addBook(data) {
+  const body = JSON.stringify(data);
+  if (unanswered.body !== body) unanswered = { body, key: `${Date.now()}-${Math.random()}` };
+  const book = await api('/api/books', { json: data, headers: { 'Idempotency-Key': unanswered.key } });
+  unanswered = { body: '', key: '' };
+  return book;
 }
 
 let toastTimer;
@@ -582,8 +594,8 @@ async function renderAdd(_m, params) {
     const dupes = (await Promise.all(probes.map((q) => api(`/api/search?q=${encodeURIComponent(q)}&limit=25`)))).flat();
     const same = dupes.filter((d) => d.title.toLowerCase() === data.title.trim().toLowerCase()
       || (data.isbn13 && d.isbn13 === data.isbn13.replace(/[^0-9X]/gi, '')));
-    if (same.length && !confirm(`You already have “${same[0].title}”${same[0].owner ? ` (${same[0].owner})` : ''}. Add it anyway?`)) return;
-    const book = await api('/api/books', { json: data });
+    if (same.length && unanswered.body !== JSON.stringify(data) && !confirm(`You already have “${same[0].title}”${same[0].owner ? ` (${same[0].owner})` : ''}. Add it anyway?`)) return;
+    const book = await addBook(data);
     toast('Book added');
     if (here === visit) location.replace(`#/book/${book.id}`);
   });
@@ -941,10 +953,10 @@ function showScanResult(result, data, resume, target) {
     if (owner) store('lastOwner', owner);
     const { categories, source, ...book } = b;
     try {
-      const saved = await api('/api/books', { json: {
+      const saved = await addBook({
         ...book, owner, edition: $('#s_edition').value.trim(),
         tags: $('#s_tags').value.split(',').map((t) => t.trim()).filter(Boolean),
-      } });
+      });
       toast(`Added “${saved.title}”`);
       if (here !== visit) return;
       resume();

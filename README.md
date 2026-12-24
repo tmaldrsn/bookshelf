@@ -78,6 +78,12 @@ powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1 -Remove  
 
 Copy the `data/` folder.
 
+## Tests
+
+```bash
+uv run python -m unittest
+```
+
 ## Layout
 
 - `app/main.py`: FastAPI routes

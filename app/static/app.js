@@ -146,7 +146,13 @@ const routes = [
   [/^#\/book\/(\d+)$/, renderBook, 'library'],
 ];
 
+// Goes up with every navigation. A screen that waited for data checks it, so a late answer can't replace the page you
+// have moved on to.
+let visit = 0;
+
 function route() {
+  visit += 1;
+  const here = visit;
   stopCamera();
   const [path, query] = (location.hash || '#/').split('?');
   const params = new URLSearchParams(query || '');
@@ -156,6 +162,7 @@ function route() {
       $$('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
       window.scrollTo(0, 0);
       Promise.resolve(fn(m, params)).catch((e) => {
+        if (here !== visit) return;
         view.innerHTML = `<a class="back" href="#/library">‹ Library</a><p class="muted">${esc(e.message)}</p>`;
       });
       return;
@@ -234,7 +241,9 @@ async function showHome(results) {
 // ---------- Library ----------
 
 async function renderLibrary(_m, params) {
+  const here = visit;
   await loadConfig();
+  if (here !== visit) return;
   const s = state.lib;
   if (params && params.get('missing')) s.missing = true;
   const ownerList = CONFIG.owners;
@@ -262,14 +271,14 @@ async function renderLibrary(_m, params) {
 
   const PAGE = 500;
   let loads = 0;
-  const load = () => fetchBooks().catch((e) => { $('#grid').innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
+  const load = () => fetchBooks().catch((e) => { if (here === visit) $('#grid').innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
   const fetchBooks = async () => {
     const qs = new URLSearchParams({ owner: s.owner, tag: s.tag, sort: s.sort, missing_isbn: s.missing, read: s.read });
     const mine = ++loads;
     const books = [];
     for (let page; !page || page.length === PAGE;) { // the server hands out a page at a time
       page = await api(`/api/books?${qs}&limit=${PAGE}&offset=${books.length}`);
-      if (mine !== loads || !$('#libcount')) return; // another filter was tapped, or the page was left
+      if (mine !== loads || here !== visit) return; // another filter was tapped, or the page was left
       books.push(...page);
     }
     $('#libcount').textContent = `${books.length} book${books.length === 1 ? '' : 's'}`;
@@ -324,11 +333,14 @@ async function renderLibrary(_m, params) {
 // ---------- Book detail ----------
 
 async function renderBook(m) {
+  const here = visit;
   let b;
   try { b = await api(`/api/books/${m[1]}`); } catch (e) {
+    if (here !== visit) return;
     view.innerHTML = `<a class="back" href="#/library">‹ Library</a><p>${esc(e.message)}</p>`;
     return;
   }
+  if (here !== visit) return;
   const fact = (label, value) => (value ? `<dt>${label}</dt><dd>${esc(value)}</dd>` : '');
   view.innerHTML = `
     <a class="back" href="javascript:history.back()">‹ Back</a>
@@ -382,14 +394,14 @@ async function renderBook(m) {
     try {
       await api(`/api/books/${b.id}/cover`, { method: 'POST', body: fd });
       toast('Photo saved');
-      renderBook(m);
+      if (here === visit) renderBook(m);
     } catch (e) { toast(e.message, true); }
   };
   const setRead = async (read_at) => {
     try {
       await api(`/api/books/${b.id}`, { method: 'PUT', json: { read_at } });
       toast(read_at ? 'Marked as read' : 'Marked unread');
-      renderBook(m);
+      if (here === visit) renderBook(m);
     } catch (e) { toast(e.message, true); }
   };
   $('#toggleRead').onclick = () => setRead(b.read_at ? '' : todayISO());
@@ -401,7 +413,7 @@ async function renderBook(m) {
     try {
       await api(`/api/books/${b.id}`, { method: 'DELETE' });
       toast('Deleted');
-      location.hash = '#/library';
+      if (here === visit) location.hash = '#/library';
     } catch (e) { toast(e.message, true); }
   };
 }
@@ -521,7 +533,9 @@ function fillForm(b) {
 }
 
 async function renderAdd(_m, params) {
+  const here = visit;
   await loadConfig();
+  if (here !== visit) return;
   const draft = { ...EMPTY, owner: store('lastOwner') || '', ...(state.draft || {}) };
   state.draft = null;
   view.innerHTML = `
@@ -571,13 +585,15 @@ async function renderAdd(_m, params) {
     if (same.length && !confirm(`You already have “${same[0].title}”${same[0].owner ? ` (${same[0].owner})` : ''}. Add it anyway?`)) return;
     const book = await api('/api/books', { json: data });
     toast('Book added');
-    location.hash = `#/book/${book.id}`;
+    if (here === visit) location.hash = `#/book/${book.id}`;
   });
 }
 
 async function renderEdit(m) {
+  const here = visit;
   await loadConfig();
   const b = await api(`/api/books/${m[1]}`);
+  if (here !== visit) return;
   view.innerHTML = `
     <a class="back" href="#/book/${b.id}">‹ Cancel</a>
     <div class="topbar"><h1>Edit book</h1>
@@ -588,13 +604,14 @@ async function renderEdit(m) {
     const json = Object.fromEntries(changed.map((k) => [k, data[k]]));
     if (changed.length) await api(`/api/books/${b.id}`, { method: 'PUT', json });
     toast('Saved');
-    location.hash = `#/book/${b.id}`;
+    if (here === visit) location.hash = `#/book/${b.id}`;
   });
   $('#coverPhoto').onclick = () => filePicker(async (file) => {
     const fd = new FormData();
     fd.append('image', await shrink(file, 1600), 'cover.jpg');
     try {
       const updated = await api(`/api/books/${b.id}/cover`, { method: 'POST', body: fd });
+      if (here !== visit) return;
       $('#coverPrev').innerHTML = coverHTML(updated);
       $('#bookForm').cover_url.value = '';
       toast('Cover updated');
@@ -605,7 +622,9 @@ async function renderEdit(m) {
 // ---------- Barcode scanner ----------
 
 let stopScanner = null;
+let scanRun = 0; // goes up whenever scanning stops, so a camera or an answer that comes later knows it isn't wanted any more
 function stopCamera() {
+  scanRun += 1;
   if (stopScanner) { try { stopScanner(); } catch { /* already stopped */ } stopScanner = null; }
 }
 
@@ -622,6 +641,7 @@ const ISBN_BARCODE = /^97[89]\d{10}$/;
 
 /** Start the rear camera and call onCode(isbn13) once for the first book barcode seen. */
 async function startScanner(video, onCode) {
+  const run = scanRun;
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error(window.isSecureContext
       ? 'This browser cannot access the camera.'
@@ -636,15 +656,26 @@ async function startScanner(video, onCode) {
   };
   const constraints = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false };
 
+  // Opens the camera. False if the scanner was stopped while it was starting.
+  let stream;
+  const openCamera = async () => {
+    stream = await navigator.mediaDevices.getUserMedia(constraints);
+    const stop = () => { stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; };
+    if (run !== scanRun) { stop(); return false; }
+    stopScanner = stop;
+    video.srcObject = stream;
+    await video.play();
+    if (run !== scanRun) return false;
+    focusContinuously(stream);
+    return true;
+  };
+
   if ('BarcodeDetector' in window) {
     // Some devices misbehave when formats are filtered, so ask for what's supported and filter ourselves.
     let formats = ['ean_13', 'upc_a', 'ean_8'];
     try { const sup = await BarcodeDetector.getSupportedFormats(); formats = formats.filter((f) => sup.includes(f)); } catch { /* keep default */ }
     const detector = formats.length ? new BarcodeDetector({ formats }) : new BarcodeDetector();
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    video.srcObject = stream;
-    await video.play();
-    focusContinuously(stream);
+    if (!await openCamera()) return;
     const timer = setInterval(async () => {
       if (done || video.readyState < 2) return;
       try { (await detector.detect(video)).forEach((c) => accept(c.rawValue)); } catch { /* frame not ready */ }
@@ -656,10 +687,7 @@ async function startScanner(video, onCode) {
   // Fallback (iPhone, any browser): bundled ZXing decoder, fed by our own frame loop.
   await loadScript('/static/vendor/zxing.min.js');
   const reader = zxingReader();
-  const stream = await navigator.mediaDevices.getUserMedia(constraints);
-  video.srcObject = stream;
-  await video.play();
-  focusContinuously(stream);
+  if (!await openCamera()) return;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   let n = 0;
@@ -728,11 +756,13 @@ function focusContinuously(stream) {
 }
 
 async function renderBarcode(_m, params) {
+  const here = visit;
   // ?book=ID means "this scan is for that specific record".
   const targetId = params && params.get('book');
   let target = null;
   if (targetId) {
     try { target = await api(`/api/books/${targetId}`); } catch { /* fall back to normal scanning */ }
+    if (here !== visit) return;
   }
   view.innerHTML = `
     ${target ? `<a class="back" href="#/book/${target.id}">‹ Cancel</a>` : ''}
@@ -758,15 +788,18 @@ async function renderBarcode(_m, params) {
 
   async function handle(isbn) {
     stopCamera();
+    const run = scanRun;
     $('#camwrap').classList.add('hidden');
     result.innerHTML = '<div class="empty"><div class="spinner"></div><p>Looking it up…</p></div>';
     let data;
     try { data = await api(`/api/isbn/${encodeURIComponent(isbn)}`); } catch (e) {
+      if (run !== scanRun) return;
       result.innerHTML = `<div class="warnbox">${esc(e.message)}</div>
         <div class="actions"><button class="btn primary" id="next">Scan next</button></div>`;
       $('#next').onclick = resume;
       return;
     }
+    if (run !== scanRun) return; // another book was looked up meanwhile, or the page was left
     if (target) {
       // The user said which record this is, so offer exactly that one, whatever the title lookup returned.
       data.candidates = data.exact.some((b) => b.id === target.id) ? [] : [target];
@@ -776,9 +809,11 @@ async function renderBarcode(_m, params) {
   }
 
   async function begin() {
+    const run = scanRun;
     try {
       await startScanner($('#cam'), handle);
     } catch (e) {
+      if (run !== scanRun) return;
       $('#camwrap').classList.add('hidden');
       result.innerHTML = `<div class="warnbox">${esc(e.name === 'NotAllowedError' ? 'Camera permission was denied. Allow it in your browser settings, or type the ISBN.' : e.message)}</div>`;
     }
@@ -795,10 +830,12 @@ async function renderBarcode(_m, params) {
     e.target.value = '';
     if (!file) return;
     stopCamera();
+    const run = scanRun;
     $('#camwrap').classList.add('hidden');
     result.innerHTML = '<div class="empty"><div class="spinner"></div><p>Reading the barcode…</p></div>';
     let isbn = '';
     try { isbn = await decodePhoto(file); } catch { /* fall through to the message */ }
+    if (run !== scanRun) return;
     if (isbn) return handle(isbn);
     result.innerHTML = `<div class="warnbox">Couldn't read a barcode in that photo. Get closer, keep the barcode flat and sharp, or type the ISBN.</div>
       <div class="actions"><button class="btn primary" id="next">Try again</button></div>`;
@@ -860,11 +897,13 @@ function showScanResult(result, data, resume, target) {
   result.innerHTML = html;
   $('#next').onclick = resume;
 
+  const here = visit;
   const applyTo = async (id, btn) => {
     btn.disabled = true;
     try {
       const updated = await api(`/api/books/${id}/apply-isbn`, { json: { isbn: b.isbn13 } });
       toast(`Updated “${updated.title}”`);
+      if (here !== visit) return;
       if (target) location.hash = `#/book/${updated.id}`;   // came from a record: go back to it
       else resume();                                         // batch mode: keep scanning
     } catch (e) { toast(e.message, true); btn.disabled = false; }
@@ -885,6 +924,7 @@ function showScanResult(result, data, resume, target) {
         tags: $('#s_tags').value.split(',').map((t) => t.trim()).filter(Boolean),
       } });
       toast(`Added “${saved.title}”`);
+      if (here !== visit) return;
       resume();
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   };
